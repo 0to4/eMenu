@@ -1,0 +1,54 @@
+# Design brief
+
+## Direction
+Light-only interface, standard shadcn/ui foundation, green primary actions and orange accents. Clear menu content rather than a decorative dashboard. “Base” describes the shadcn foundation, not a required primitive package; record the chosen shadcn preset and primitive base when initializing.
+
+## Tokens
+Define colors centrally using shadcn semantic CSS variables and Tailwind theme tokens. Green maps to primary/action and focus treatment; orange maps to secondary highlights, not destructive actions. Use neutral light surfaces, dark readable text, muted supporting text, and a distinct destructive token. Verify contrast in the final palette; do not use pale orange text on white. Use the system sans-serif stack and a consistent spacing scale. No dark-mode toggle.
+
+## Surfaces
+### Public menu `/`
+- Mobile-first page headed “Menu”; do not invent restaurant branding.
+- Responsive item cards: minimum two columns, three columns at Tailwind's `lg` breakpoint (1,024px); loading placeholders use the same grid. Each card shows an image when supplied, name, optional description, and formatted price. Verified without horizontal overflow at 320px, 390px, 768px, and 1,280px widths.
+- Stable card image proportions; missing or failed images do not hide text or leave broken-image icons.
+- No edit controls, customer login, cart, ordering button, filters, or fabricated reviews.
+
+### Sign-in `/panel/login`
+- Username and password with visible labels, appropriate autocomplete, and a sign-in button.
+- Generic invalid-credentials message; no account enumeration.
+- Disable repeated submission while pending and announce errors accessibly.
+- Successful sign-in opens `/panel`; an already authenticated visitor need not sign in again.
+
+### Manager panel `/panel`
+- Heading, public menu link, sign-out, and “Add item” action.
+- Responsive item list with name, price, edit, and delete controls. Prefer readable cards on narrow screens over horizontal overflow.
+- Create/edit form: name, optional description, price in whole MMK, and optional image URL. Accept a local `/api/images/...` raster path or an external HTTPS URL, with a local example in helper text. Price accepts only whole-kyat integer text from 0 to 2,147,483,647; do not round or truncate decimals. Labels stay above fields. Validate on blur and submit, then revalidate an errored field as it is corrected.
+- Use a consistent shadcn Dialog or Sheet form with an accessible title. Preserve entered values after failed saves.
+- Confirm deletion in an AlertDialog naming the item. Cancel is safe; pending confirmation cannot issue duplicate deletes.
+- Successful writes update/refetch the list. Do not show success before server confirmation.
+
+## State contract
+| State | Public menu | Manager panel |
+| --- | --- | --- |
+| Loading | Skeletons and accessible loading text | Session loading gate, then item skeletons |
+| Empty | “No menu items yet.” | Empty state with Add item action |
+| Error | Clear fetch error and retry | List errors offer retry; field and mutation errors retain entered values and the open form/confirmation |
+| Ready | Menu cards | Item list and actions |
+| Pending | Not applicable to read-only actions | Disable duplicate mutation; show progress |
+| Success | Loaded menu content | Updated list and concise save/delete feedback |
+| Partial | Keep item text if an image fails | Keep list content and show thumbnail fallbacks; a failed mutation does not erase the list |
+| Offline | Fetch failures remain distinguishable from empty results | Persistent connection notice, draft retained in memory, no automatic write retries or false save confirmation |
+
+Session expiration is not a menu-empty state. Prompt sign-in and retain unsaved form values only in memory, never auto-submit them after reauthentication. Reauthentication may use a separate tab; returning to the panel requires an explicit retry/save after session verification.
+
+## Accessibility and interaction
+Use semantic headings, labels, keyboard-operable shadcn primitives, visible focus, accessible dialog titles, and focus restoration on close. Associate field errors with inputs and announce async feedback. Do not rely on color alone. Keep primary targets comfortably touchable and respect reduced motion. Use informative image alt text or empty alt text when adjacent item text already supplies the same information. Check narrow mobile and desktop layouts for overflow and long names/descriptions.
+
+## Admin hierarchy and feedback
+- The manager's primary task is maintaining menu items. “Add item” is the primary action; edit and delete belong to the named item. No unrelated dashboard metrics.
+- Show the actual item count and whole-MMK prices. Use a responsive list with thumbnails and bounded text; mobile actions must remain reachable without horizontal scrolling.
+- Begin create/edit with four fields on one screen. Use existing values for edit and empty values for create. Blank optional fields clear their stored values.
+- Save changes only on explicit submission. Pending state is immediate, includes accessible busy feedback, and guards against duplicate requests.
+- Success is shown only after the API confirms the write; returned items are authoritative even if a later refresh fails. Render concise success feedback near the list/actions rather than a disappearing error toast.
+- Delete opens a named AlertDialog with a safe Cancel action. Confirmation waits for the server before removing the item; failed deletion keeps the item and recovery context.
+- Dialogs have accessible titles, focus trapping/restoration, and keyboard dismissal when idle. Preserve form input after validation, connection, or session failures.

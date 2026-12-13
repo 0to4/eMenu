@@ -1,0 +1,48 @@
+# Requirements
+
+## Confirmed scope
+- Product: eMenu, a restaurant digital menu.
+- Two stakeholders: Menu Manager and Customer.
+- Menu Manager can create, read, update, and delete menu items.
+- Images use URLs, not uploaded files.
+- Customers can read the menu.
+- Panel and menu use Vite + React and shadcn/ui.
+- API uses Hono; persistence uses SQLite.
+- Authentication uses Better Auth with username and password.
+- Light appearance, based on shadcn, with green and orange.
+- Seed command inserts 30 menu items using local files from `apps/api/images`, served through `/api/images/:filename`. Local images replace the earlier remote sample-image source.
+- Currency: MMK, displayed as whole kyat. Initial sample data is restaurant food and drinks.
+
+## Implementation defaults
+These make the initial build concrete; they are not additional user requirements. Change them only through an explicit documented decision.
+- One restaurant, one shared menu. Every provisioned manager can manage the entire menu. No tenant or restaurant ownership model.
+- “Menu CRUD” means CRUD of individual food/drink items, not multiple menu collections.
+- One Vite app serves the public menu at `/`, sign-in at `/panel/login`, and the protected panel at `/panel`.
+- Customers are anonymous; they need no accounts.
+- Manager accounts are provisioned by an operator, never through public registration. No manager-management UI.
+- Menu fields: name, optional description, price, optional image URL. No categories, availability flags, or custom ordering.
+- `priceMinor` stores whole kyat in this app (application exponent 0). This is an explicit whole-kyat convention, not the ISO 4217 MMK minor-unit exponent. Do not divide stored prices by 100.
+- Stable list order: creation time ascending, then ID ascending. No pagination in the initial scope.
+- Successful writes are visible on the next public fetch/reload. No live synchronization requirement.
+
+## Out of scope
+Ordering, carts, payments, reservations, QR generation, uploads, customer authentication, public manager signup, password-reset UI, staff administration, multiple restaurants, analytics, search, filters, dark mode, and localization. Do not implement them without a new request.
+
+## Acceptance criteria
+| ID | Observable behavior |
+| --- | --- |
+| AUTH-1 | A provisioned manager signs in using username and password and can sign out. Invalid credentials do not create a session. |
+| AUTH-2 | Anonymous or expired sessions cannot access protected menu endpoints; direct API requests are denied too. |
+| AUTH-3 | A customer cannot create a manager account through an exposed registration endpoint. |
+| MENU-1 | A manager creates a valid item; it appears in the panel and public menu and survives API restart. |
+| MENU-2 | A manager edits any supported field; saved values appear after reload. |
+| MENU-3 | Delete requires confirmation; cancel preserves the item, confirm removes it from both views. |
+| MENU-4 | Invalid names, prices, and image URLs are rejected by the API without corrupting stored data. |
+| PUBLIC-1 | An anonymous customer sees all menu items without manager controls or sign-in prompts. |
+| PUBLIC-2 | Empty menu, fetch failure, and broken image states remain readable and usable on mobile and desktop. |
+| UI-1 | Forms and controls work by keyboard, have accessible names, and show pending, success, and error feedback. |
+
+## Decisions needed at implementation time
+- Display locale defaults to `en-MM`; currency is confirmed as MMK with whole-kyat pricing.
+- Deployment target and public origin, before production cookie, proxy, and secret configuration.
+- The requested development manager is provisioned locally. Before production, provision a separate identity and securely deliver new credentials. Never put real credentials in these documents.

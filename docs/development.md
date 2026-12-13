@@ -1,0 +1,84 @@
+# AI-driven development plan
+
+## How to use
+Ask the coding agent for one milestone or one bounded task at a time. Each task must include its acceptance criteria. The agent reads AGENT.md and linked contracts, implements the requested slice, exercises it, reports evidence, and stops. This plan is not permission to implement all milestones automatically.
+
+Suggested request format:
+
+> Implement milestone N only. Read AGENT.md and the relevant docs first. State affected boundaries, implement real behavior, verify the listed acceptance criteria, and report changed files, actual verification results, and blockers. Do not begin the next milestone or commit.
+
+## 1. Foundation
+Create a pnpm workspace with Vite + React + TypeScript in apps/web and Hono + TypeScript on Node.js in apps/api. Set up the development `/api` proxy, route shells, and shadcn light-theme foundation. Add only components needed by the requested surface. Establish documented dev/build/typecheck commands and example environment names without secrets.
+
+Verification: launch both processes, load the web app, and prove a proxied API request reaches Hono. Run the actual build/typecheck commands. Shell screens are only this milestone's result, not a completed app.
+
+### Current implementation and local commands
+Implemented: foundation, SQLite-backed username/password authentication, session-protected manager CRUD, responsive admin list/forms/deletion confirmation, public menu rendering, local-image serving, and a rerunnable 30-item seed. shadcn uses the `radix-nova` preset and Radix primitives. Deployment remains unconfigured.
+
+Requires Node.js 22.13+ and pnpm 12.21.0. Node 22 emits an experimental SQLite warning.
+
+```bash
+pnpm install
+# Copy apps/api/.env.example to apps/api/.env.
+# Replace BETTER_AUTH_SECRET with a cryptographically random secret:
+node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"
+pnpm --filter @emenu/api db:migrate
+pnpm --filter @emenu/api db:seed
+pnpm dev
+# In a separate terminal:
+pnpm typecheck
+pnpm build
+```
+
+Web: `http://127.0.0.1:5173`; manager login: `/panel/login`; API: `http://127.0.0.1:3000`. Use the same public hostname consistently for cookies. `/api/health` reports process health, not database readiness.
+
+The API loads ignored `apps/api/.env`. `DATABASE_PATH` optionally overrides `apps/api/data/emenu.sqlite`; relative overrides resolve from `apps/api`. Set `BETTER_AUTH_URL` to the public web origin. If changing `PORT`, update `API_PROXY_TARGET` in `apps/web/.env.local` too. Production requires HTTPS and persistent writable SQLite storage.
+
+### Manager provisioning
+Migrate first. Supply `MANAGER_USERNAME` and `MANAGER_PASSWORD` as environment variables only for `pnpm --filter @emenu/api manager:create`, preferably through a secure prompt or secret manager rather than shell history. Provisioning refuses to overwrite an existing username. The operator command uses an isolated Better Auth instance with signup enabled; the HTTP instance always disables registration. Internal email identifiers are generated under `manager.invalid`; login uses username only. Username validation explicitly allows `@`.
+
+The requested local development account has been provisioned. Its credentials are deliberately absent from committed source and documentation. Use separate credentials before deploying.
+
+### Seed behavior
+`apps/api/src/seed.ts` inserts 30 food/drink items with whole-kyat MMK prices. Raster files in `apps/api/images` are sorted naturally by filename and cycled across items. The current ten files supply all 30 items through encoded same-origin `/api/images/...` paths. Seeding fails clearly if no supported local images exist.
+
+Seed rows use deterministic UUIDs and `ON CONFLICT DO NOTHING` within a transaction. Rerunning preserves edits and existing rows; it does not reset a database or remove unrelated menu items. On a fresh database it inserts 30; rerunning inserts zero. The seed applies menu migrations only; `db:migrate` additionally installs Better Auth's schema. Migration 002 upgrades the image constraint and converts only the original remote sample URLs on existing seeded items to local paths, preserving custom images and every other edited field.
+
+### Exercised verification
+- `pnpm typecheck` and `pnpm build` pass for both apps.
+- Real API smoke: anonymous access 401, invalid credentials 401, public signup denied, valid manager access 200, sign-out 200, revoked/expired session access 401, untrusted Origin 403.
+- Browser smoke: anonymous panel redirect, wrong-password feedback, username sign-in, authenticated panel after reload, authenticated login redirect, and sign-out back to login.
+- Public menu: 30 actual API items, whole-kyat formatting, loaded local images, no horizontal overflow at 390px width. Simulated fetch failure recovers through retry; simulated empty response and blocked image requests display their respective states.
+- Isolated temporary SQLite seed smoke: first run inserted 30, second inserted zero, edited price preserved. Temporary verification database removed.
+- Node 22's SQLite experimental warning is expected and is not suppressed.
+- Admin API: 35 live behavior checks covered CRUD, validation, JSON/content-type/body-size errors, missing IDs, PATCH omission/null semantics, public visibility, and revoked-session denial. Expired sessions were separately denied for all three mutation methods.
+- Admin browser: create, fractional-price rejection, edit, optional field clearing, reload persistence, public visibility, delete cancellation/confirmation, and 390px layout passed. Failed-save, offline, and expired-session scenarios retained drafts; separate-tab reauthentication did not auto-submit. Escape restored focus to the dialog trigger.
+- Local image route: byte-identical JPEG responses through the proxy, encoded spaces, HEAD, missing-file 404, and traversal rejection passed. All ten distinct seeded image paths returned images; the browser loaded local images in customer and admin views.
+- Isolated old-schema migration smoke preserved edited name/description/price and a custom image, replaced the legacy sample URL, and remained duplicate-free after repeated seed/migration. Temporary databases and created smoke items were removed.
+
+## 2. SQLite and menu API
+Resolve currency/locale before price implementation. Add reproducible schema migrations, file-backed SQLite access, API validation, and the menu endpoints from docs/api.md. Public GET can be delivered first. Do not expose mutations until real session authorization from milestone 3 exists; implement protected mutations with that dependency, not with temporary allow-all middleware.
+
+Verification: apply migrations to a disposable local database; read an empty menu and seeded representative records. Confirm ordering, null handling, and database constraints. Mutation verification is completed with milestone 3.
+
+## 3. Manager authentication and protected mutations
+Configure Better Auth with the username plugin and real database persistence. Disable public registration, provide a secure operator-only provisioning command, and implement sign-in/sign-out. Complete protected CRUD API handlers with session middleware. Document provisioning and environment usage without actual credentials.
+
+Verification: provision a disposable manager; sign in by username/password; create, update, and delete through the API with the real session cookie. Verify invalid credentials, anonymous writes, expired/revoked sessions, and exposed registration attempts are rejected. Restart the API and confirm saved menu data persists. Never use a fake auth bypass to demonstrate the protected path.
+
+## 4. Manager panel
+Build session-aware routing, item listing, create/edit forms, deletion confirmation, and sign-out with real API integration. Implement all relevant states in docs/design.md.
+
+Verification: use a browser to sign in, create, edit, cancel a deletion, confirm a deletion, and sign out. Reload to confirm persisted values. Exercise validation failures, request failures, and session expiry without losing unsaved input. Check keyboard operation and mobile layout.
+
+## 5. Customer menu
+Build the public responsive menu from real API data. Show names, descriptions, exact currency formatting, and image URLs/fallbacks without manager controls.
+
+Verification: anonymous browser loads the menu; manager changes appear after public reload; empty database, failed fetch, broken image, long content, and narrow layout remain usable. No authentication is required for reads.
+
+## 6. Acceptance and handoff
+Evaluate every requirement ID in docs/requirements.md. Run existing project checks once after integration; exercise the end-to-end path using file-backed SQLite and a real browser. Document the commands and observed results, not just a checklist marked complete.
+
+Keep regression tests focused on permissions, registration denial, price precision, validation, PATCH clearing/omission semantics, and persistence. Avoid snapshotting incidental wording or testing mocked responses as proof of integration. Clean disposable data only from the dedicated verification database.
+
+Production deployment is a separate requested task: first decide the target and public origin, then configure HTTPS, same-origin routing, migrations, secret injection, and manager provisioning. Do not invent deployment credentials or claim production readiness from local checks.
