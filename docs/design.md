@@ -10,7 +10,7 @@ Define colors centrally using shadcn semantic CSS variables and Tailwind theme t
 ### Public menu `/`
 - Mobile-first page headed “Menu”; do not invent restaurant branding.
 - Responsive item cards: minimum two columns, three columns at Tailwind's `lg` breakpoint (1,024px); loading placeholders use the same grid. Each card shows an image when supplied, name, optional description, and formatted price. Verified without horizontal overflow at 320px, 390px, 768px, and 1,280px widths.
-- Each card's item name is a link to `/menu/:id`, stretched over the whole card; the heart button sits above it and does not navigate. Keyboard focus on the link draws a 3px primary ring around the card.
+- Each card's item name is a link to `/menu/:id`, stretched over the whole card; the heart button sits above it and does not navigate. Keyboard focus on the link draws a 2px ring-colour outline, offset 2px outside the card.
 - Dietary badges sit under the card header: “Halal” (muted), “Vegetarian” with a leaf or “Vegan” with a sprout (green on accent; vegan replaces vegetarian), and 1–3 flames with “Mild” / “Medium” / “Hot” (orange on secondary, with screen-reader text “Spice level:”). Only marked attributes render; never “Not halal”.
 - A heart toggle in each card header uses lucide-react, accessible labels (“Add to favorites” / “Remove from favorites”), and `aria-pressed`. Favorited cards and buttons use the orange secondary treatment; unfavorited cards keep the default treatment. Selections restore synchronously from `emenu:favorites:v1`, stale item IDs are pruned, and blocked storage shows an in-page notice while keeping the current session's picks.
 - Once items load, a labeled “Search the menu” input sits above the grid with the match count below it (“30 items” / “6 of 30 items match”, a polite status). A non-empty query shows a Clear search button next to the input; clearing returns focus to the input. No matches shows “No items match “query”.” with its own Clear search button, never the “No menu items yet.” state. Loading, empty-menu, and fetch-error states show no search input.
@@ -18,8 +18,8 @@ Define colors centrally using shadcn semantic CSS variables and Tailwind theme t
 - No edit controls, customer login, cart, ordering button, category filters, or fabricated reviews.
 
 ### Item details `/menu/:id`
-- Item name as the page heading, a Back to menu link, then image beside price, dietary badges (same as the card), and description from `md` (768px) up, stacked below it. No description renders no description block.
-- States: skeleton with accessible loading text; “Could not load this item” with Try again; “Item not found” (404 or invalid ID) with Back to menu; failed or missing images show “Image unavailable” without hiding text or price.
+- Item name as the page heading (long names wrap), a Back to menu link shown in every state, then image beside price, dietary badges (same as the card), and description from `md` (768px) up, stacked below it. No description renders no description block.
+- States: skeleton with accessible loading text; “Could not load this item” with Try again; “Item not found” / “This item isn’t on the menu.” (404 or invalid ID); failed or missing images show “Image unavailable” without hiding text or price.
 - No favorites, edit controls, ordering, or new fields on this page.
 
 ### Sign-in `/panel/login`

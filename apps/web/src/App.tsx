@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
-import { AlertCircle, ArrowLeft, Heart, Search, X } from 'lucide-react'
+import { AlertCircle, Heart, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
@@ -32,7 +32,7 @@ function Shell({ title, children }: { title: string; children: ReactNode }) {
         </div>
       </header>
       <main className="mx-auto flex max-w-5xl flex-col gap-8 px-5 py-10 sm:px-6 sm:py-14">
-        <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">{title}</h1>
+        <h1 className="break-words text-4xl font-semibold tracking-tight sm:text-5xl">{title}</h1>
         {children}
       </main>
     </div>
@@ -157,19 +157,10 @@ function PublicMenu() {
       : <ul className="grid grid-cols-2 gap-5 lg:grid-cols-3">{visibleItems.map(item => {
         const favorite = favoriteIds.has(item.id)
         return <li key={item.id} className="min-w-0">
-          <Card className={cn(
-            'relative h-full transition-shadow hover:shadow-md motion-reduce:transition-none',
-            favorite && 'ring-2 ring-secondary',
-            'has-[a:focus-visible]:ring-[3px] has-[a:focus-visible]:ring-ring',
-          )}>
+          <Card className={cn('relative h-full has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-ring', favorite && 'ring-2 ring-secondary')}>
             <CardContent><MenuImage key={item.imageUrl} url={item.imageUrl} /></CardContent>
             <CardHeader>
-              <CardTitle>
-                <h2 className="break-words">
-                  {/* Stretched link: the ::after box makes the whole card the click target. */}
-                  <Link to={`/menu/${item.id}`} className="outline-none after:absolute after:inset-0 after:rounded-[inherit] after:content-['']">{item.name}</Link>
-                </h2>
-              </CardTitle>
+              <CardTitle><h2 className="break-words"><Link to={`/menu/${item.id}`} className="outline-none after:absolute after:inset-0 after:content-['']">{item.name}</Link></h2></CardTitle>
               <CardAction>
                 <Button
                   type="button"
@@ -219,11 +210,8 @@ function MenuItemDetails() {
     setState({ status: 'loading' })
     void fetch(`/api/menu-items/${encodeURIComponent(id)}`, { signal: controller.signal, cache: 'no-store' })
       .then(async response => {
-        // 400 = not a valid item ID, 404 = no such item. Both mean "this link leads nowhere".
-        if (response.status === 400 || response.status === 404) {
-          if (!controller.signal.aborted) setState({ status: 'missing' })
-          return
-        }
+        if (controller.signal.aborted) return
+        if (response.status === 400 || response.status === 404) { setState({ status: 'missing' }); return }
         if (!response.ok) throw new Error('Item request failed')
         const data: { item: MenuItem } = await response.json()
         if (!controller.signal.aborted) setState({ status: 'ready', item: data.item })
@@ -231,34 +219,26 @@ function MenuItemDetails() {
     return () => controller.abort()
   }, [id, attempt])
 
-  const backLink = <Button asChild variant="outline" size="lg" className="w-fit"><Link to="/"><ArrowLeft aria-hidden="true" />Back to menu</Link></Button>
-
-  if (state.status === 'ready') {
-    const { item } = state
-    return <Shell title={item.name}>
-      {backLink}
-      <article className="grid gap-8 md:grid-cols-2 md:items-start">
-        <div className="overflow-hidden rounded-xl border"><MenuImage key={item.imageUrl} url={item.imageUrl} /></div>
-        <div className="flex min-w-0 flex-col gap-5">
-          <p className="text-2xl font-semibold text-secondary-foreground">{price.format(item.priceMinor)}</p>
-          <DietaryBadges item={item} />
-          {item.description && <p className="whitespace-pre-line break-words text-lg leading-relaxed text-muted-foreground">{item.description}</p>}
-        </div>
-      </article>
-    </Shell>
-  }
-
-  return <Shell title={state.status === 'missing' ? 'Item not found' : 'Menu item'}>
-    {state.status === 'loading' ? <section aria-busy="true" aria-label="Loading menu item" className="flex flex-col gap-8">
-        <p role="status" className="sr-only">Loading menu item…</p>
+  const title = state.status === 'ready' ? state.item.name : state.status === 'missing' ? 'Item not found' : 'Menu item'
+  return <Shell title={title}>
+    <Button asChild variant="outline" size="lg" className="w-fit"><Link to="/">Back to menu</Link></Button>
+    {state.status === 'loading' ? <section aria-busy="true" aria-label="Loading item">
+        <p role="status" className="sr-only">Loading item…</p>
         <div className="grid gap-8 md:grid-cols-2" aria-hidden="true">
           <Skeleton className="aspect-[4/3] motion-reduce:animate-none" />
-          <div className="flex flex-col gap-4"><Skeleton className="h-8 w-32 motion-reduce:animate-none" /><Skeleton className="h-24 motion-reduce:animate-none" /></div>
+          <Skeleton className="h-40 motion-reduce:animate-none" />
         </div>
       </section>
       : state.status === 'error' ? <Failure title="Could not load this item" retry={() => setAttempt(value => value + 1)}>Check your connection and try again.</Failure>
-      : <Empty className="border"><EmptyHeader><EmptyTitle>This item isn’t on the menu.</EmptyTitle><EmptyDescription>It may have been removed, or the link is incorrect.</EmptyDescription></EmptyHeader></Empty>}
-    {backLink}
+      : state.status === 'missing' ? <Empty className="border"><EmptyHeader><EmptyTitle>This item isn’t on the menu.</EmptyTitle><EmptyDescription>It may have been removed, or the link may be wrong. Go back to the menu to see what’s available.</EmptyDescription></EmptyHeader></Empty>
+      : <article className="grid gap-8 md:grid-cols-2 md:items-start">
+        <div className="overflow-hidden rounded-xl ring-1 ring-foreground/10"><MenuImage key={state.item.imageUrl} url={state.item.imageUrl} /></div>
+        <div className="flex flex-col gap-4">
+          <p className="text-2xl font-semibold text-secondary-foreground">{price.format(state.item.priceMinor)}</p>
+          <DietaryBadges item={state.item} />
+          {state.item.description && <p className="whitespace-pre-line break-words leading-relaxed text-muted-foreground">{state.item.description}</p>}
+        </div>
+      </article>}
   </Shell>
 }
 

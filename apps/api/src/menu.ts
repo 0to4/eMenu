@@ -223,12 +223,13 @@ menuRoutes.get('/menu-items', (c) => {
 })
 
 menuRoutes.get('/menu-items/:id', requireItemId, (c) => {
-  c.header('Cache-Control', 'no-store')
   const item = database.prepare(`
     SELECT ${itemColumns}
     FROM menu_items
     WHERE id = ?
   `).get(c.req.param('id').toLowerCase())
+
+  c.header('Cache-Control', 'no-store')
   if (!item) {
     return c.json({ error: { code: 'NOT_FOUND', message: 'Menu item not found.' } }, 404)
   }
