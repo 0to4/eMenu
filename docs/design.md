@@ -10,9 +10,17 @@ Define colors centrally using shadcn semantic CSS variables and Tailwind theme t
 ### Public menu `/`
 - Mobile-first page headed “Menu”; do not invent restaurant branding.
 - Responsive item cards: minimum two columns, three columns at Tailwind's `lg` breakpoint (1,024px); loading placeholders use the same grid. Each card shows an image when supplied, name, optional description, and formatted price. Verified without horizontal overflow at 320px, 390px, 768px, and 1,280px widths.
+- Each card's item name is a link to `/menu/:id`, stretched over the whole card; the heart button sits above it and does not navigate. Keyboard focus on the link draws a 2px ring-colour outline, offset 2px outside the card.
+- Dietary badges sit under the card header: “Halal” (muted), “Vegetarian” with a leaf or “Vegan” with a sprout (green on accent; vegan replaces vegetarian), and 1–3 flames with “Mild” / “Medium” / “Hot” (orange on secondary, with screen-reader text “Spice level:”). Only marked attributes render; never “Not halal”.
 - A heart toggle in each card header uses lucide-react, accessible labels (“Add to favorites” / “Remove from favorites”), and `aria-pressed`. Favorited cards and buttons use the orange secondary treatment; unfavorited cards keep the default treatment. Selections restore synchronously from `emenu:favorites:v1`, stale item IDs are pruned, and blocked storage shows an in-page notice while keeping the current session's picks.
+- Once items load, a labeled “Search the menu” input sits above the grid with the match count below it (“30 items” / “6 of 30 items match”, a polite status). A non-empty query shows a Clear search button next to the input; clearing returns focus to the input. No matches shows “No items match “query”.” with its own Clear search button, never the “No menu items yet.” state. Loading, empty-menu, and fetch-error states show no search input.
 - Stable card image proportions; missing or failed images do not hide text or leave broken-image icons.
-- No edit controls, customer login, cart, ordering button, filters, or fabricated reviews.
+- No edit controls, customer login, cart, ordering button, category filters, or fabricated reviews.
+
+### Item details `/menu/:id`
+- Item name as the page heading (long names wrap), a Back to menu link shown in every state, then image beside price, dietary badges (same as the card), and description from `md` (768px) up, stacked below it. No description renders no description block.
+- States: skeleton with accessible loading text; “Could not load this item” with Try again; “Item not found” / “This item isn’t on the menu.” (404 or invalid ID); failed or missing images show “Image unavailable” without hiding text or price.
+- No favorites, edit controls, ordering, or new fields on this page.
 
 ### Sign-in `/panel/login`
 - Username and password with visible labels, appropriate autocomplete, and a sign-in button.
@@ -21,9 +29,10 @@ Define colors centrally using shadcn semantic CSS variables and Tailwind theme t
 - Successful sign-in opens `/panel`; an already authenticated visitor need not sign in again.
 
 ### Manager panel `/panel`
-- Heading, public menu link, sign-out, and “Add item” action.
+- Heading, public menu link, “Show menu QR”, sign-out, and “Add item” action.
+- “Show menu QR” opens a Dialog titled “Menu QR code” with a black-on-white QR (4-module quiet zone), the encoded URL as text, Close, and “Print QR code”. The code is generated in the browser. A local or unset address shows a warning (development) or an error with no code and Print disabled (production). Printing shows only a handout: “Menu” heading, a 90 mm code, and the URL; no navigation, dialog controls, or manager details. No “printed” confirmation, because the page cannot know whether printing happened.
 - Responsive item list with name, price, edit, and delete controls. Prefer readable cards on narrow screens over horizontal overflow.
-- Create/edit form: name, optional description, price in whole MMK, and optional image URL. Accept a local `/api/images/...` raster path or an external HTTPS URL, with a local example in helper text. Price accepts only whole-kyat integer text from 0 to 2,147,483,647; do not round or truncate decimals. Labels stay above fields. Validate on blur and submit, then revalidate an errored field as it is corrected.
+- Create/edit form: name, optional description, price in whole MMK, optional image URL, a “Dietary information” fieldset (Halal with “only if the ingredients and preparation are halal”, Vegetarian, Vegan; checking Vegan checks Vegetarian, unchecking Vegetarian unchecks Vegan), and a Spice level radio group (Not spicy, Mild, Medium, Hot). The admin list shows the same badges as the public card. Accept a local `/api/images/...` raster path or an external HTTPS URL, with a local example in helper text. Price accepts only whole-kyat integer text from 0 to 2,147,483,647; do not round or truncate decimals. Labels stay above fields. Validate on blur and submit, then revalidate an errored field as it is corrected.
 - Use a consistent shadcn Dialog or Sheet form with an accessible title. Preserve entered values after failed saves.
 - Confirm deletion in an AlertDialog naming the item. Cancel is safe; pending confirmation cannot issue duplicate deletes.
 - Successful writes update/refetch the list. Do not show success before server confirmation.

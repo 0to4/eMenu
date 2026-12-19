@@ -4,6 +4,7 @@ import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { auth } from './auth.js'
 import { database } from './database.js'
+import { sampleItemId, sampleItems } from './sample-menu.js'
 
 export function migrateMenu() {
   const migration = readFileSync(new URL('../migrations/001_menu_items.sql', import.meta.url), 'utf8')
@@ -14,6 +15,19 @@ export function migrateMenu() {
     if (!database.prepare('SELECT version FROM menu_migrations WHERE version = 2').get()) {
       database.exec(readFileSync(new URL('../migrations/002_local_images.sql', import.meta.url), 'utf8'))
       database.prepare('INSERT INTO menu_migrations (version) VALUES (?)').run(2)
+    }
+    if (!database.prepare('SELECT version FROM menu_migrations WHERE version = 3').get()) {
+      database.exec(readFileSync(new URL('../migrations/003_dietary.sql', import.meta.url), 'utf8'))
+      // Give the sample rows their sample dietary values once. Rows whose name a manager has
+      // changed are left unmarked, because the values describe the original dish.
+      const update = database.prepare(`
+        UPDATE menu_items SET is_vegetarian = ?, is_vegan = ?, spice_level = ?
+        WHERE id = ? AND name = ?
+      `)
+      for (const [index, item] of sampleItems.entries()) {
+        update.run(Number(item.vegetarian ?? false), Number(item.vegan ?? false), item.spice, sampleItemId(index), item.name)
+      }
+      database.prepare('INSERT INTO menu_migrations (version) VALUES (?)').run(3)
     }
     database.exec('COMMIT')
   } catch (error) {
@@ -29,6 +43,29 @@ type MenuInput = {
   description: string | null
   priceMinor: number
   imageUrl: string | null
+  isHalal: boolean
+  isVegetarian: boolean
+  isVegan: boolean
+  spiceLevel: number
+}
+
+const flagFields = ['isHalal', 'isVegetarian', 'isVegan'] as const
+
+// SQLite stores flags as 0/1; the API speaks JSON booleans.
+const itemColumns = `id, name, description, price_minor AS priceMinor,
+  image_url AS imageUrl, is_halal AS isHalal, is_vegetarian AS isVegetarian,
+  is_vegan AS isVegan, spice_level AS spiceLevel,
+  created_at AS createdAt, updated_at AS updatedAt`
+
+type ItemRow = Record<string, unknown> & { isHalal: number; isVegetarian: number; isVegan: number }
+function toItem(row: unknown) {
+  const item = row as ItemRow
+  return { ...item, isHalal: item.isHalal === 1, isVegetarian: item.isVegetarian === 1, isVegan: item.isVegan === 1 }
+}
+
+const veganMessage = 'A vegan item must also be vegetarian.'
+function isVeganCheckFailure(error: unknown) {
+  return error instanceof Error && /CHECK constraint failed: is_vegan/.test(error.message)
 }
 
 type Validation<T> = { value: T; fields?: never } | { fields: Record<string, string>; value?: never }
@@ -41,9 +78,11 @@ function validateInput(input: unknown, mode: 'create' | 'patch'): Validation<Par
   }
 
   const fields: Record<string, string> = Object.create(null)
-  const value: Partial<MenuInput> = mode === 'create' ? { description: null, imageUrl: null } : {}
+  const value: Partial<MenuInput> = mode === 'create'
+    ? { description: null, imageUrl: null, isHalal: false, isVegetarian: false, isVegan: false, spiceLevel: 0 }
+    : {}
   const source = input as Record<string, unknown>
-  const allowed = ['name', 'description', 'priceMinor', 'imageUrl']
+  const allowed = ['name', 'description', 'priceMinor', 'imageUrl', ...flagFields, 'spiceLevel']
   for (const key of Object.keys(source)) {
     if (!allowed.includes(key)) fields[key] = 'This property is not supported.'
   }
@@ -112,6 +151,25 @@ function validateInput(input: unknown, mode: 'create' | 'patch'): Validation<Par
     }
   }
 
+  for (const flag of flagFields) {
+    if (!Object.hasOwn(source, flag)) continue
+    if (typeof source[flag] !== 'boolean') fields[flag] = 'Use true or false.'
+    else value[flag] = source[flag]
+  }
+  if (Object.hasOwn(source, 'spiceLevel')) {
+    if (typeof source.spiceLevel !== 'number' || !Number.isInteger(source.spiceLevel)
+      || source.spiceLevel < 0 || source.spiceLevel > 3) {
+      fields.spiceLevel = 'Use a whole number from 0 (not spicy) to 3 (hot).'
+    } else {
+      value.spiceLevel = source.spiceLevel
+    }
+  }
+  // When both are in the request, report the conflict here. A PATCH that changes only one
+  // of them is checked by the database against the stored value.
+  if (value.isVegan === true && value.isVegetarian === false && !fields.isVegan) {
+    fields.isVegan = veganMessage
+  }
+
   return Object.keys(fields).length > 0 ? { fields } : { value }
 }
 
@@ -155,11 +213,10 @@ menuRoutes.onError((_error, c) => c.json({
 
 menuRoutes.get('/menu-items', (c) => {
   const items = database.prepare(`
-    SELECT id, name, description, price_minor AS priceMinor,
-      image_url AS imageUrl, created_at AS createdAt, updated_at AS updatedAt
+    SELECT ${itemColumns}
     FROM menu_items
     ORDER BY created_at ASC, id ASC
-  `).all()
+  `).all().map(toItem)
 
   c.header('Cache-Control', 'no-store')
   return c.json({ items })
@@ -167,8 +224,7 @@ menuRoutes.get('/menu-items', (c) => {
 
 menuRoutes.get('/menu-items/:id', requireItemId, (c) => {
   const item = database.prepare(`
-    SELECT id, name, description, price_minor AS priceMinor,
-      image_url AS imageUrl, created_at AS createdAt, updated_at AS updatedAt
+    SELECT ${itemColumns}
     FROM menu_items
     WHERE id = ?
   `).get(c.req.param('id').toLowerCase())
@@ -177,7 +233,7 @@ menuRoutes.get('/menu-items/:id', requireItemId, (c) => {
   if (!item) {
     return c.json({ error: { code: 'NOT_FOUND', message: 'Menu item not found.' } }, 404)
   }
-  return c.json({ item })
+  return c.json({ item: toItem(item) })
 })
 
 menuRoutes.post('/menu-items', requireManager, requireJson, limitWriteBody, async (c) => {
@@ -195,12 +251,15 @@ menuRoutes.post('/menu-items', requireManager, requireJson, limitWriteBody, asyn
   const value = result.value
   const now = new Date().toISOString()
   const item = database.prepare(`
-    INSERT INTO menu_items (id, name, description, price_minor, image_url, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-    RETURNING id, name, description, price_minor AS priceMinor,
-      image_url AS imageUrl, created_at AS createdAt, updated_at AS updatedAt
-  `).get(randomUUID(), value.name, value.description, value.priceMinor, value.imageUrl, now, now)
-  return c.json({ item }, 201)
+    INSERT INTO menu_items (id, name, description, price_minor, image_url,
+      is_halal, is_vegetarian, is_vegan, spice_level, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    RETURNING ${itemColumns}
+  `).get(
+    randomUUID(), value.name, value.description, value.priceMinor, value.imageUrl,
+    Number(value.isHalal), Number(value.isVegetarian), Number(value.isVegan), value.spiceLevel, now, now,
+  )
+  return c.json({ item: toItem(item) }, 201)
 })
 
 menuRoutes.patch('/menu-items/:id', requireManager, requireItemId, requireJson, limitWriteBody, async (c) => {
@@ -216,27 +275,44 @@ menuRoutes.patch('/menu-items/:id', requireManager, requireItemId, requireJson, 
   }
 
   const value = result.value
-  const item = database.prepare(`
-    UPDATE menu_items SET
-      name = CASE WHEN ? THEN ? ELSE name END,
-      description = CASE WHEN ? THEN ? ELSE description END,
-      price_minor = CASE WHEN ? THEN ? ELSE price_minor END,
-      image_url = CASE WHEN ? THEN ? ELSE image_url END,
-      updated_at = ?
-    WHERE id = ?
-    RETURNING id, name, description, price_minor AS priceMinor,
-      image_url AS imageUrl, created_at AS createdAt, updated_at AS updatedAt
-  `).get(
-    Number(Object.hasOwn(value, 'name')), value.name ?? null,
-    Number(Object.hasOwn(value, 'description')), value.description ?? null,
-    Number(Object.hasOwn(value, 'priceMinor')), value.priceMinor ?? null,
-    Number(Object.hasOwn(value, 'imageUrl')), value.imageUrl ?? null,
-    new Date().toISOString(), c.req.param('id').toLowerCase(),
-  )
+  const flag = (key: typeof flagFields[number]) => value[key] === undefined ? null : Number(value[key])
+  let item: unknown
+  try {
+    item = database.prepare(`
+      UPDATE menu_items SET
+        name = CASE WHEN ? THEN ? ELSE name END,
+        description = CASE WHEN ? THEN ? ELSE description END,
+        price_minor = CASE WHEN ? THEN ? ELSE price_minor END,
+        image_url = CASE WHEN ? THEN ? ELSE image_url END,
+        is_halal = CASE WHEN ? THEN ? ELSE is_halal END,
+        is_vegetarian = CASE WHEN ? THEN ? ELSE is_vegetarian END,
+        is_vegan = CASE WHEN ? THEN ? ELSE is_vegan END,
+        spice_level = CASE WHEN ? THEN ? ELSE spice_level END,
+        updated_at = ?
+      WHERE id = ?
+      RETURNING ${itemColumns}
+    `).get(
+      Number(Object.hasOwn(value, 'name')), value.name ?? null,
+      Number(Object.hasOwn(value, 'description')), value.description ?? null,
+      Number(Object.hasOwn(value, 'priceMinor')), value.priceMinor ?? null,
+      Number(Object.hasOwn(value, 'imageUrl')), value.imageUrl ?? null,
+      Number(Object.hasOwn(value, 'isHalal')), flag('isHalal'),
+      Number(Object.hasOwn(value, 'isVegetarian')), flag('isVegetarian'),
+      Number(Object.hasOwn(value, 'isVegan')), flag('isVegan'),
+      Number(Object.hasOwn(value, 'spiceLevel')), value.spiceLevel ?? null,
+      new Date().toISOString(), c.req.param('id').toLowerCase(),
+    )
+  } catch (error) {
+    // e.g. PATCH { isVegetarian: false } on a stored vegan item.
+    if (isVeganCheckFailure(error)) {
+      return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Check the supplied fields.', fields: { isVegan: veganMessage } } }, 400)
+    }
+    throw error
+  }
   if (!item) {
     return c.json({ error: { code: 'NOT_FOUND', message: 'Menu item not found.' } }, 404)
   }
-  return c.json({ item })
+  return c.json({ item: toItem(item) })
 })
 
 menuRoutes.delete('/menu-items/:id', requireManager, requireItemId, limitWriteBody, (c) => {

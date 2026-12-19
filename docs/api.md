@@ -12,12 +12,16 @@ Public item representation:
   "description": "Seasonal vegetables and rice",
   "priceMinor": 1200,
   "imageUrl": "/api/images/images.jpeg",
+  "isHalal": false,
+  "isVegetarian": true,
+  "isVegan": false,
+  "spiceLevel": 1,
   "createdAt": "2026-12-13T10:00:00.000Z",
   "updatedAt": "2026-12-13T10:00:00.000Z"
 }
 ```
 
-`priceMinor` is an integer whole-kyat amount for this app: `1200` displays as MMK 1,200, not MMK 12. Nullable fields are returned as `null`. Timestamps use UTC ISO 8601 strings.
+`priceMinor` is an integer whole-kyat amount for this app: `1200` displays as MMK 1,200, not MMK 12. `isHalal`, `isVegetarian`, and `isVegan` are JSON booleans; `false` means "not marked", not "confirmed not". `spiceLevel` is 0 (not spicy), 1 (mild), 2 (medium), or 3 (hot). A vegan item is always vegetarian. Nullable fields are returned as `null`. Timestamps use UTC ISO 8601 strings.
 
 ## Endpoints
 Implemented: public menu GET (list and single item), manager-session-protected POST/PATCH/DELETE, manager session endpoint, Better Auth endpoints, and public local-image reads.
@@ -36,15 +40,17 @@ Local images: `GET` and `HEAD /api/images/:filename` serve raster images from `a
 | PATCH | `/api/menu-items/:id` | Manager session | 200 `{ "item": ... }` |
 | DELETE | `/api/menu-items/:id` | Manager session | 204, no body |
 
-Panel and public menu use the list endpoint; editing starts from the fetched list. The customer item details page reads one item from `GET /api/menu-items/:id`, which is public, validates the UUID like the write routes, and returns `Cache-Control: no-store` so manager edits appear on the next load. GET returns creation-time ascending, then ID ascending. Return an empty array when no items exist. Use `Cache-Control: no-store` initially so reload reflects committed edits.
+Panel and public menu use the list endpoint; editing starts from the fetched list. The customer item details page reads one item from `GET /api/menu-items/:id`, which is public, validates the UUID like the write routes, and returns `Cache-Control: no-store` so manager edits appear on the next load. IDs match case-insensitively. GET returns creation-time ascending, then ID ascending. Return an empty array when no items exist. Use `Cache-Control: no-store` initially so reload reflects committed edits.
 
 ## Write contract
-POST requires `name` and `priceMinor`; omitted `description` and `imageUrl` default to null. PATCH accepts any nonempty subset of `name`, `description`, `priceMinor`, and `imageUrl`; omitted fields retain their values. Explicit null clears only description or image URL.
+POST requires `name` and `priceMinor`; omitted `description` and `imageUrl` default to null, omitted dietary flags to `false`, and omitted `spiceLevel` to 0. PATCH accepts any nonempty subset of `name`, `description`, `priceMinor`, `imageUrl`, `isHalal`, `isVegetarian`, `isVegan`, and `spiceLevel`; omitted fields retain their values. Explicit null clears only description or image URL.
 
 - Name: trimmed string, 1–120 characters.
 - Description: trimmed string up to 2,000 characters or null. Normalize blank text to null.
 - Price: JSON integer from 0 through 2,147,483,647; reject strings, fractions, negatives, and null.
 - Image URL: trimmed absolute HTTPS URL without credentials, or a same-origin `/api/images/<raster-filename>` path, up to 2,048 characters or null; blank text becomes null. Local filenames must have a supported raster extension, with no decoded separators, hidden names, query strings, or fragments. Other relative paths, protocol-relative URLs, and non-HTTPS external schemes are rejected.
+- Dietary flags: JSON booleans only; reject strings, numbers, and null. Spice level: JSON integer 0–3.
+- `isVegan: true` requires `isVegetarian: true`. When both are in one request the API reports it; a PATCH that changes only one of them is checked against the stored value by a database constraint. Either way the response is 400 `VALIDATION_ERROR` with `fields.isVegan`, and the row is unchanged.
 - Reject unknown write properties, including client-supplied IDs and timestamps.
 - Enforce JSON content type and a bounded request body sufficient for these fields.
 - Validate UUID route parameters. Updates and deletes of missing items return 404.

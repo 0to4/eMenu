@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
-import { AlertCircle, Heart } from 'lucide-react'
+import { AlertCircle, Heart, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
@@ -10,8 +10,11 @@ import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { authClient } from '@/lib/auth-client'
 import { pruneFavorites, readFavorites, writeFavorites } from '@/lib/favorites'
+import { filterMenuItems, normalizeQuery } from '@/lib/search'
 import { cn } from '@/lib/utils'
 import { AdminMenu, type MenuItem } from '@/components/AdminMenu'
+import { DietaryBadges } from '@/components/DietaryBadges'
+import { MenuQrDialog } from '@/components/MenuQrDialog'
 
 type Manager = { id: string; username: string; name: string }
 type ManagerState = { status: 'loading' } | { status: 'error' } | { status: 'anonymous' } | { status: 'ready'; user: Manager }
@@ -59,6 +62,15 @@ function PublicMenu() {
   const [storedFavorites] = useState(readFavorites)
   const [favoriteIds, setFavoriteIds] = useState<ReadonlySet<string>>(() => new Set(storedFavorites.ids))
   const [favoritesUnavailable, setFavoritesUnavailable] = useState(storedFavorites.unavailable)
+  const [query, setQuery] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
+  const searching = normalizeQuery(query) !== ''
+  const visibleItems = useMemo(() => filterMenuItems(items ?? [], query), [items, query])
+
+  function clearSearch() {
+    setQuery('')
+    searchInput.current?.focus()
+  }
 
   useEffect(() => {
     setFavoritesUnavailable(!writeFavorites(favoriteIds))
@@ -106,7 +118,43 @@ function PublicMenu() {
         <div className="grid grid-cols-2 gap-5 lg:grid-cols-3" aria-hidden="true">{[0, 1, 2].map(id => <Skeleton key={id} className="h-80 motion-reduce:animate-none" />)}</div>
       </section>
       : items.length === 0 ? <Empty className="border"><EmptyHeader><EmptyTitle>No menu items yet.</EmptyTitle><EmptyDescription>Please check back later.</EmptyDescription></EmptyHeader></Empty>
-      : <ul className="grid grid-cols-2 gap-5 lg:grid-cols-3">{items.map(item => {
+      : <>
+      <search className="flex flex-col gap-3">
+        <Field className="max-w-xl">
+          <FieldLabel htmlFor="menu-search">Search the menu</FieldLabel>
+          <div className="flex gap-2">
+            <div className="relative min-w-0 flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <Input
+                ref={searchInput}
+                id="menu-search"
+                type="search"
+                value={query}
+                onChange={event => setQuery(event.target.value)}
+                placeholder="Food or drink name"
+                autoComplete="off"
+                spellCheck={false}
+                aria-describedby="menu-search-count"
+                className="h-11 pl-9 [&::-webkit-search-cancel-button]:appearance-none"
+              />
+            </div>
+            {searching && <Button type="button" variant="outline" size="lg" className="h-11 shrink-0" onClick={clearSearch}>
+              <X aria-hidden="true" />Clear search
+            </Button>}
+          </div>
+        </Field>
+        <p id="menu-search-count" role="status" className="text-sm text-muted-foreground">
+          {searching ? `${visibleItems.length} of ${items.length} items match` : `${items.length} items`}
+        </p>
+      </search>
+      {visibleItems.length === 0 ? <Empty className="border">
+        <EmptyHeader>
+          <EmptyTitle className="break-all">No items match “{query.trim()}”.</EmptyTitle>
+          <EmptyDescription>Try a shorter or different word.</EmptyDescription>
+        </EmptyHeader>
+        <Button type="button" variant="outline" size="lg" onClick={clearSearch}>Clear search</Button>
+      </Empty>
+      : <ul className="grid grid-cols-2 gap-5 lg:grid-cols-3">{visibleItems.map(item => {
         const favorite = favoriteIds.has(item.id)
         return <li key={item.id} className="min-w-0">
           <Card className={cn('relative h-full has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-ring', favorite && 'ring-2 ring-secondary')}>
@@ -136,11 +184,13 @@ function PublicMenu() {
                 </Button>
               </CardAction>
             </CardHeader>
+            <DietaryBadges item={item} className="px-(--card-spacing)" />
             {item.description && <CardContent><p className="whitespace-pre-line break-words leading-relaxed text-muted-foreground">{item.description}</p></CardContent>}
             <CardFooter className="mt-auto"><p className="font-semibold text-secondary-foreground">{price.format(item.priceMinor)}</p></CardFooter>
           </Card>
         </li>
       })}</ul>}
+      </>}
   </Shell>
 }
 
@@ -185,6 +235,7 @@ function MenuItemDetails() {
         <div className="overflow-hidden rounded-xl ring-1 ring-foreground/10"><MenuImage key={state.item.imageUrl} url={state.item.imageUrl} /></div>
         <div className="flex flex-col gap-4">
           <p className="text-2xl font-semibold text-secondary-foreground">{price.format(state.item.priceMinor)}</p>
+          <DietaryBadges item={state.item} />
           {state.item.description && <p className="whitespace-pre-line break-words leading-relaxed text-muted-foreground">{state.item.description}</p>}
         </div>
       </article>}
@@ -316,6 +367,7 @@ function Panel() {
     {error && <Failure title="Could not sign out">Your session may still be active. Check your connection and try signing out again.</Failure>}
     <div className="flex flex-wrap gap-3">
       <Button asChild variant="outline" size="lg"><Link to="/">View public menu</Link></Button>
+      {lastUser && <MenuQrDialog />}
       <Button size="lg" onClick={signOut} disabled={pending}>{pending ? 'Signing out…' : 'Sign out'}</Button>
     </div>
     <span className="sr-only" role="status">{pending ? 'Signing out…' : ''}</span>
