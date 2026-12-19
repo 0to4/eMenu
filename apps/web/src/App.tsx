@@ -14,6 +14,7 @@ import { filterMenuItems, normalizeQuery } from '@/lib/search'
 import { cn } from '@/lib/utils'
 import { AdminMenu, type MenuItem } from '@/components/AdminMenu'
 import { DietaryBadges } from '@/components/DietaryBadges'
+import { MenuQrDialog } from '@/components/MenuQrDialog'
 
 type Manager = { id: string; username: string; name: string }
 type ManagerState = { status: 'loading' } | { status: 'error' } | { status: 'anonymous' } | { status: 'ready'; user: Manager }
@@ -386,6 +387,7 @@ function Panel() {
     {error && <Failure title="Could not sign out">Your session may still be active. Check your connection and try signing out again.</Failure>}
     <div className="flex flex-wrap gap-3">
       <Button asChild variant="outline" size="lg"><Link to="/">View public menu</Link></Button>
+      {lastUser && <MenuQrDialog />}
       <Button size="lg" onClick={signOut} disabled={pending}>{pending ? 'Signing out…' : 'Sign out'}</Button>
     </div>
     <span className="sr-only" role="status">{pending ? 'Signing out…' : ''}</span>
