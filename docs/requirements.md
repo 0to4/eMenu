@@ -7,6 +7,7 @@
 - Images use URLs, not uploaded files.
 - Customers can read the menu.
 - Customers can mark menu items as favorites; selections are kept in browser localStorage without an account.
+- Customers can search the public menu by item name and description. Search is client-side over the already-loaded items (issue #5).
 - Panel and menu use Vite + React and shadcn/ui.
 - API uses Hono; persistence uses SQLite.
 - Authentication uses Better Auth with username and password.
@@ -27,7 +28,7 @@ These make the initial build concrete; they are not additional user requirements
 - Successful writes are visible on the next public fetch/reload. No live synchronization requirement.
 
 ## Out of scope
-Ordering, carts, payments, reservations, QR generation, uploads, customer authentication, public manager signup, password-reset UI, staff administration, multiple restaurants, analytics, search, filters, a separate favorites page, dark mode, and localization. Do not implement them without a new request.
+Ordering, carts, payments, reservations, QR generation, uploads, customer authentication, public manager signup, password-reset UI, staff administration, multiple restaurants, analytics, admin or server-side search, fuzzy matching, search history, categories, filters, a separate favorites page, dark mode, and localization. Do not implement them without a new request.
 
 ## Acceptance criteria
 | ID | Observable behavior |
@@ -43,6 +44,8 @@ Ordering, carts, payments, reservations, QR generation, uploads, customer authen
 | PUBLIC-2 | Empty menu, fetch failure, and broken image states remain readable and usable on mobile and desktop. |
 | FAV-1 | Every customer menu card has a heart toggle labeled “Add to favorites” or “Remove from favorites” that reports `aria-pressed`, updates immediately, and does not navigate away. |
 | FAV-2 | Favorites are restored after reload from `emenu:favorites:v1`; malformed data and storage failures do not crash the app, failures keep the current session's picks with a helpful message, and unavailable item IDs are discarded. |
+| SEARCH-1 | An anonymous customer finds items by partial name or description. Matching is a case-insensitive literal substring (not HTML or a regular expression) and ignores surrounding whitespace; items without a description still match by name. An empty or whitespace-only query shows every item in its original order. Typing does not send API requests. |
+| SEARCH-2 | The search input has a visible label and works by keyboard. The match count is announced; a query with no matches shows that query and a working Clear search action, distinct from the empty-menu, loading, and fetch-error states. Clearing restores every loaded item in order. No horizontal overflow on mobile. |
 | UI-1 | Forms and controls work by keyboard, have accessible names, and show pending, success, and error feedback. |
 
 ## Decisions needed at implementation time
