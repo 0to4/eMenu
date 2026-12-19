@@ -35,10 +35,14 @@ function QrImage({ code, url, className }: { code: { size: number; path: string 
   </svg>
 }
 
-export function MenuQrDialog() {
+export function MenuQrDialog({ shopSlug, shopName }: { shopSlug: string; shopName: string }) {
   const [open, setOpen] = useState(false)
   const [attempt, setAttempt] = useState(0)
-  const target = useMemo(() => resolvePublicMenuUrl(import.meta.env.VITE_PUBLIC_MENU_URL, window.location.origin, import.meta.env.PROD), [])
+  // The site address is checked once; the code then points at this shop's own menu, /s/<slug>.
+  const target = useMemo(() => {
+    const site = resolvePublicMenuUrl(import.meta.env.VITE_PUBLIC_MENU_URL, window.location.origin, import.meta.env.PROD)
+    return site.ok ? { ...site, url: new URL(`s/${encodeURIComponent(shopSlug)}`, site.url).href } : site
+  }, [shopSlug])
   // `attempt` is a dependency only so that "Try again" re-runs generation.
   const code = useMemo(() => (open && target.ok ? generate(target.url) : null), [open, target, attempt])
   const printable = target.ok && code?.ok ? { url: target.url, code } : null
@@ -50,7 +54,7 @@ export function MenuQrDialog() {
     <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md motion-reduce:animate-none">
       <DialogHeader>
         <DialogTitle>Menu QR code</DialogTitle>
-        <DialogDescription>Customers scan this code to open the public menu. No sign-in needed.</DialogDescription>
+        <DialogDescription className="break-words">Customers scan this code to open the {shopName} menu. No sign-in needed.</DialogDescription>
       </DialogHeader>
 
       {!target.ok ? <Alert variant="destructive"><AlertCircle /><AlertTitle>Cannot make a QR code</AlertTitle><AlertDescription>{target.message}</AlertDescription></Alert>
@@ -74,7 +78,7 @@ export function MenuQrDialog() {
     {/* Print-only handout. Rendered as a direct child of <body>; index.css hides every other body child when printing. */}
     {open && printable && createPortal(
       <div className="qr-print-sheet hidden flex-col items-center gap-[8mm] pt-[20mm] text-black print:flex">
-        <h1 className="text-[32pt] font-semibold">Menu</h1>
+        <h1 className="flex flex-col items-center text-center"><span className="text-[24pt] font-medium">{shopName}</span><span className="text-[32pt] font-semibold">Menu</span></h1>
         <QrImage code={printable.code} url={printable.url} className="size-[90mm]" />
         <p className="text-[14pt] break-all">{printable.url}</p>
       </div>,

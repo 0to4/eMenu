@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { Hono, type MiddlewareHandler } from 'hono'
-import { bodyLimit } from 'hono/body-limit'
-import { auth } from './auth.js'
+import { Hono, type Context } from 'hono'
 import { database } from './database.js'
-import { sampleItemId, sampleItems } from './sample-menu.js'
+import { limitWriteBody, ownedShopId, requireJson, requireManager, requireUuidParam, shopIdBySlug, shopNotFound, type ManagerEnv } from './middleware.js'
+import { demoShop, sampleItemId, sampleItems } from './sample-menu.js'
 
 export function migrateMenu() {
   const migration = readFileSync(new URL('../migrations/001_menu_items.sql', import.meta.url), 'utf8')
@@ -29,6 +28,31 @@ export function migrateMenu() {
       }
       database.prepare('INSERT INTO menu_migrations (version) VALUES (?)').run(3)
     }
+    if (!database.prepare('SELECT version FROM menu_migrations WHERE version = 4').get()) {
+      database.exec(readFileSync(new URL('../migrations/004_shops.sql', import.meta.url), 'utf8'))
+      // Existing items move into one default shop, owned by the first provisioned manager.
+      const { count } = database.prepare('SELECT count(*) AS count FROM menu_items').get() as { count: number }
+      if (count > 0) {
+        const owner = firstManagerId()
+        if (!owner) {
+          throw new Error('Existing menu items need a shop owner. Provision a manager first (pnpm --filter @emenu/api manager:create), then rerun db:migrate.')
+        }
+        insertDemoShop(owner)
+      }
+      database.prepare(`
+        INSERT INTO menu_items_next (id, shop_id, name, description, price_minor, image_url,
+          is_halal, is_vegetarian, is_vegan, spice_level, created_at, updated_at)
+        SELECT id, ?, name, description, price_minor, image_url,
+          is_halal, is_vegetarian, is_vegan, spice_level, created_at, updated_at
+        FROM menu_items
+      `).run(demoShop.id)
+      database.exec(`
+        DROP TABLE menu_items;
+        ALTER TABLE menu_items_next RENAME TO menu_items;
+        CREATE INDEX menu_items_shop_order ON menu_items (shop_id, created_at, id);
+      `)
+      database.prepare('INSERT INTO menu_migrations (version) VALUES (?)').run(4)
+    }
     database.exec('COMMIT')
   } catch (error) {
     database.exec('ROLLBACK')
@@ -36,7 +60,26 @@ export function migrateMenu() {
   }
 }
 
-export const menuRoutes = new Hono()
+/** Oldest Better Auth user, or null when none exists (or the auth tables are not created yet). */
+export function firstManagerId(): string | null {
+  const table = database.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'user'").get()
+  if (!table) return null
+  const row = database.prepare('SELECT id FROM user ORDER BY createdAt ASC, id ASC LIMIT 1').get() as { id: string } | undefined
+  return row?.id ?? null
+}
+
+/** Creates the demo shop if it is missing. Returns whether it was inserted. */
+export function insertDemoShop(ownerId: string): boolean {
+  const now = new Date().toISOString()
+  const result = database.prepare(`
+    INSERT INTO shop (id, owner_id, slug, name, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT DO NOTHING
+  `).run(demoShop.id, ownerId, demoShop.slug, demoShop.name, now, now)
+  return Number(result.changes) > 0
+}
+
+export const menuRoutes = new Hono<ManagerEnv>()
 
 type MenuInput = {
   name: string
@@ -173,107 +216,92 @@ function validateInput(input: unknown, mode: 'create' | 'patch'): Validation<Par
   return Object.keys(fields).length > 0 ? { fields } : { value }
 }
 
-const requireManager: MiddlewareHandler = async (c, next) => {
-  c.header('Cache-Control', 'no-store')
-  const session = await auth.api.getSession({ headers: c.req.raw.headers })
-  if (!session) {
-    return c.json({ error: { code: 'UNAUTHORIZED', message: 'Sign in to continue.' } }, 401)
-  }
-  const origin = c.req.header('Origin')
-  if (origin && origin !== new URL(auth.options.baseURL as string).origin) {
-    return c.json({ error: { code: 'INVALID_ORIGIN', message: 'Origin not allowed.' } }, 403)
-  }
-  await next()
-}
+const itemNotFound = { error: { code: 'NOT_FOUND', message: 'Menu item not found.' } } as const
 
-const requireJson: MiddlewareHandler = async (c, next) => {
-  const contentType = c.req.header('Content-Type') ?? ''
-  if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?\s*$/i.test(contentType)) {
-    return c.json({ error: { code: 'UNSUPPORTED_MEDIA_TYPE', message: 'Use application/json with UTF-8 encoding.' } }, 415)
+async function readJson(c: Context): Promise<{ ok: true; input: unknown } | { ok: false; response: Response }> {
+  try {
+    return { ok: true, input: await c.req.json() }
+  } catch {
+    return { ok: false, response: c.json({ error: { code: 'INVALID_JSON', message: 'Supply valid JSON.' } }, 400) }
   }
-  await next()
-}
-
-const limitWriteBody = bodyLimit({
-  maxSize: 32 * 1024,
-  onError: (c) => c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body exceeds 32 KiB.' } }, 413),
-})
-
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const requireItemId: MiddlewareHandler = async (c, next) => {
-  if (!uuidPattern.test(c.req.param('id') ?? '')) {
-    return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Supply a valid item UUID.' } }, 400)
-  }
-  await next()
 }
 
 menuRoutes.onError((_error, c) => c.json({
   error: { code: 'INTERNAL_ERROR', message: 'Something went wrong. Please try again.' },
 }, 500))
 
-menuRoutes.get('/menu-items', (c) => {
-  const items = database.prepare(`
-    SELECT ${itemColumns}
-    FROM menu_items
-    ORDER BY created_at ASC, id ASC
-  `).all().map(toItem)
+// ---- Public reads, by shop slug ----
 
+menuRoutes.get('/shops/:slug/menu-items', (c) => {
   c.header('Cache-Control', 'no-store')
+  const shopId = shopIdBySlug(c.req.param('slug'))
+  if (!shopId) return c.json(shopNotFound, 404)
+  const items = database.prepare(`
+    SELECT ${itemColumns} FROM menu_items
+    WHERE shop_id = ?
+    ORDER BY created_at ASC, id ASC
+  `).all(shopId).map(toItem)
   return c.json({ items })
 })
 
-menuRoutes.get('/menu-items/:id', requireItemId, (c) => {
-  const item = database.prepare(`
-    SELECT ${itemColumns}
-    FROM menu_items
-    WHERE id = ?
-  `).get(c.req.param('id').toLowerCase())
-
+menuRoutes.get('/shops/:slug/menu-items/:id', requireUuidParam('id', 'item'), (c) => {
   c.header('Cache-Control', 'no-store')
-  if (!item) {
-    return c.json({ error: { code: 'NOT_FOUND', message: 'Menu item not found.' } }, 404)
-  }
+  const shopId = shopIdBySlug(c.req.param('slug'))
+  if (!shopId) return c.json(shopNotFound, 404)
+  // An item from another shop is "not found" under this shop's URL.
+  const item = database.prepare(`SELECT ${itemColumns} FROM menu_items WHERE id = ? AND shop_id = ?`)
+    .get(c.req.param('id').toLowerCase(), shopId)
+  if (!item) return c.json(itemNotFound, 404)
   return c.json({ item: toItem(item) })
 })
 
-menuRoutes.post('/menu-items', requireManager, requireJson, limitWriteBody, async (c) => {
-  let input: unknown
-  try {
-    input = await c.req.json()
-  } catch {
-    return c.json({ error: { code: 'INVALID_JSON', message: 'Supply valid JSON.' } }, 400)
-  }
-  const result = validateInput(input, 'create')
+// ---- Manager routes: session + ownership of :shopId ----
+
+const managerItems = new Hono<ManagerEnv>()
+managerItems.use('*', requireManager, requireUuidParam('shopId', 'shop'))
+managerItems.use('*', async (c, next) => {
+  const shopId = ownedShopId(c.req.param('shopId') ?? '', c.get('userId'))
+  if (!shopId) return c.json(shopNotFound, 404)
+  await next()
+})
+
+managerItems.get('/', (c) => {
+  const items = database.prepare(`
+    SELECT ${itemColumns} FROM menu_items
+    WHERE shop_id = ?
+    ORDER BY created_at ASC, id ASC
+  `).all(c.req.param('shopId')!.toLowerCase()).map(toItem)
+  return c.json({ items })
+})
+
+managerItems.post('/', requireJson, limitWriteBody, async (c) => {
+  const body = await readJson(c)
+  if (!body.ok) return body.response
+  const result = validateInput(body.input, 'create')
   if (result.fields) {
     return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Check the supplied fields.', fields: result.fields } }, 400)
   }
-
   const value = result.value
   const now = new Date().toISOString()
   const item = database.prepare(`
-    INSERT INTO menu_items (id, name, description, price_minor, image_url,
+    INSERT INTO menu_items (id, shop_id, name, description, price_minor, image_url,
       is_halal, is_vegetarian, is_vegan, spice_level, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     RETURNING ${itemColumns}
   `).get(
-    randomUUID(), value.name, value.description, value.priceMinor, value.imageUrl,
+    randomUUID(), c.req.param('shopId')!.toLowerCase(), value.name, value.description, value.priceMinor, value.imageUrl,
     Number(value.isHalal), Number(value.isVegetarian), Number(value.isVegan), value.spiceLevel, now, now,
   )
   return c.json({ item: toItem(item) }, 201)
 })
 
-menuRoutes.patch('/menu-items/:id', requireManager, requireItemId, requireJson, limitWriteBody, async (c) => {
-  let input: unknown
-  try {
-    input = await c.req.json()
-  } catch {
-    return c.json({ error: { code: 'INVALID_JSON', message: 'Supply valid JSON.' } }, 400)
-  }
-  const result = validateInput(input, 'patch')
+managerItems.patch('/:id', requireUuidParam('id', 'item'), requireJson, limitWriteBody, async (c) => {
+  const body = await readJson(c)
+  if (!body.ok) return body.response
+  const result = validateInput(body.input, 'patch')
   if (result.fields) {
     return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Check the supplied fields.', fields: result.fields } }, 400)
   }
-
   const value = result.value
   const flag = (key: typeof flagFields[number]) => value[key] === undefined ? null : Number(value[key])
   let item: unknown
@@ -289,7 +317,7 @@ menuRoutes.patch('/menu-items/:id', requireManager, requireItemId, requireJson, 
         is_vegan = CASE WHEN ? THEN ? ELSE is_vegan END,
         spice_level = CASE WHEN ? THEN ? ELSE spice_level END,
         updated_at = ?
-      WHERE id = ?
+      WHERE id = ? AND shop_id = ?
       RETURNING ${itemColumns}
     `).get(
       Number(Object.hasOwn(value, 'name')), value.name ?? null,
@@ -300,7 +328,7 @@ menuRoutes.patch('/menu-items/:id', requireManager, requireItemId, requireJson, 
       Number(Object.hasOwn(value, 'isVegetarian')), flag('isVegetarian'),
       Number(Object.hasOwn(value, 'isVegan')), flag('isVegan'),
       Number(Object.hasOwn(value, 'spiceLevel')), value.spiceLevel ?? null,
-      new Date().toISOString(), c.req.param('id').toLowerCase(),
+      new Date().toISOString(), c.req.param('id').toLowerCase(), c.req.param('shopId')!.toLowerCase(),
     )
   } catch (error) {
     // e.g. PATCH { isVegetarian: false } on a stored vegan item.
@@ -309,17 +337,15 @@ menuRoutes.patch('/menu-items/:id', requireManager, requireItemId, requireJson, 
     }
     throw error
   }
-  if (!item) {
-    return c.json({ error: { code: 'NOT_FOUND', message: 'Menu item not found.' } }, 404)
-  }
+  if (!item) return c.json(itemNotFound, 404)
   return c.json({ item: toItem(item) })
 })
 
-menuRoutes.delete('/menu-items/:id', requireManager, requireItemId, limitWriteBody, (c) => {
-  const item = database.prepare('DELETE FROM menu_items WHERE id = ? RETURNING id')
-    .get(c.req.param('id').toLowerCase())
-  if (!item) {
-    return c.json({ error: { code: 'NOT_FOUND', message: 'Menu item not found.' } }, 404)
-  }
+managerItems.delete('/:id', requireUuidParam('id', 'item'), limitWriteBody, (c) => {
+  const item = database.prepare('DELETE FROM menu_items WHERE id = ? AND shop_id = ? RETURNING id')
+    .get(c.req.param('id').toLowerCase(), c.req.param('shopId')!.toLowerCase())
+  if (!item) return c.json(itemNotFound, 404)
   return c.body(null, 204)
 })
+
+menuRoutes.route('/manager/shops/:shopId/menu-items', managerItems)

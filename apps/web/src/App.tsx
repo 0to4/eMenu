@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
-import { AlertCircle, Heart, Search, X } from 'lucide-react'
+import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { AlertCircle, Heart, MapPin, Phone, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
@@ -9,7 +9,10 @@ import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { authClient } from '@/lib/auth-client'
-import { pruneFavorites, readFavorites, writeFavorites } from '@/lib/favorites'
+import { favoritesStorageKey, pruneFavorites, readFavorites, writeFavorites } from '@/lib/favorites'
+import { shopPlace, type ManagedShop, type PublicShop } from '@/lib/shops'
+import { ShopBoard } from '@/components/ShopBoard'
+import { ShopSwitcher } from '@/components/ShopSwitcher'
 import { filterMenuItems, normalizeQuery } from '@/lib/search'
 import { cn } from '@/lib/utils'
 import { AdminMenu, type MenuItem } from '@/components/AdminMenu'
@@ -55,11 +58,20 @@ function MenuImage({ url }: { url: string | null }) {
   </div>
 }
 
-function PublicMenu() {
+function PublicMenuPage() {
+  const { slug = '' } = useParams()
+  // Remount per shop so search, favorites, and loading state never leak between shops.
+  return <PublicMenu key={slug} slug={slug} />
+}
+
+function PublicMenu({ slug }: { slug: string }) {
+  const favoritesKey = favoritesStorageKey(slug)
+  const [shop, setShop] = useState<PublicShop | null>(null)
+  const [missing, setMissing] = useState(false)
   const [items, setItems] = useState<MenuItem[] | null>(null)
   const [error, setError] = useState(false)
   const [attempt, setAttempt] = useState(0)
-  const [storedFavorites] = useState(readFavorites)
+  const [storedFavorites] = useState(() => readFavorites(favoritesKey))
   const [favoriteIds, setFavoriteIds] = useState<ReadonlySet<string>>(() => new Set(storedFavorites.ids))
   const [favoritesUnavailable, setFavoritesUnavailable] = useState(storedFavorites.unavailable)
   const [query, setQuery] = useState('')
@@ -73,8 +85,8 @@ function PublicMenu() {
   }
 
   useEffect(() => {
-    setFavoritesUnavailable(!writeFavorites(favoriteIds))
-  }, [favoriteIds])
+    setFavoritesUnavailable(!writeFavorites(favoritesKey, favoriteIds))
+  }, [favoritesKey, favoriteIds])
 
   useEffect(() => {
     if (!items) return
@@ -87,14 +99,18 @@ function PublicMenu() {
     const controller = new AbortController()
     setError(false)
     setItems(null)
-    void fetch('/api/menu-items', { signal: controller.signal, cache: 'no-store' })
-      .then(async response => {
-        if (!response.ok) throw new Error('Menu request failed')
-        const data: { items: MenuItem[] } = await response.json()
-        if (!controller.signal.aborted) setItems(data.items)
+    const base = `/api/shops/${encodeURIComponent(slug)}`
+    const get = (path: string) => fetch(base + path, { signal: controller.signal, cache: 'no-store' })
+    void Promise.all([get(''), get('/menu-items')])
+      .then(async ([shopResponse, itemsResponse]) => {
+        if (shopResponse.status === 404) { if (!controller.signal.aborted) setMissing(true); return }
+        if (!shopResponse.ok || !itemsResponse.ok) throw new Error('Menu request failed')
+        const shopData: { shop: PublicShop } = await shopResponse.json()
+        const itemData: { items: MenuItem[] } = await itemsResponse.json()
+        if (!controller.signal.aborted) { setShop(shopData.shop); setItems(itemData.items) }
       }).catch(() => { if (!controller.signal.aborted) setError(true) })
     return () => controller.abort()
-  }, [attempt])
+  }, [slug, attempt])
 
   function toggleFavorite(id: string) {
     setFavoriteIds(current => {
@@ -105,8 +121,16 @@ function PublicMenu() {
     })
   }
 
-  return <Shell title="Menu">
-    <p className="text-muted-foreground">Food and drinks. All prices in Myanmar kyat (MMK).</p>
+  if (missing) return <Shell title="Shop not found">
+    <Empty className="border"><EmptyHeader><EmptyTitle>There is no shop at this address.</EmptyTitle><EmptyDescription>The link may be wrong, or the shop has moved.</EmptyDescription></EmptyHeader></Empty>
+    <Button asChild size="lg" className="w-fit"><Link to="/">See all shops</Link></Button>
+  </Shell>
+
+  return <Shell title={shop?.name ?? 'Menu'}>
+    <div className="flex flex-col gap-1 text-muted-foreground">
+      {shop && <ShopContact shop={shop} />}
+      <p>Food and drinks. All prices in Myanmar kyat (MMK).</p>
+    </div>
     {favoritesUnavailable && <Alert className="max-w-2xl">
       <AlertCircle />
       <AlertTitle>Favorites aren’t being saved</AlertTitle>
@@ -144,7 +168,9 @@ function PublicMenu() {
           </div>
         </Field>
         <p id="menu-search-count" role="status" className="text-sm text-muted-foreground">
-          {searching ? `${visibleItems.length} of ${items.length} items match` : `${items.length} items`}
+          {searching
+            ? `${visibleItems.length} of ${items.length} ${items.length === 1 ? 'item matches' : 'items match'}`
+            : `${items.length} ${items.length === 1 ? 'item' : 'items'}`}
         </p>
       </search>
       {visibleItems.length === 0 ? <Empty className="border">
@@ -160,7 +186,7 @@ function PublicMenu() {
           <Card className={cn('relative h-full has-[a:focus-visible]:outline-2 has-[a:focus-visible]:outline-offset-2 has-[a:focus-visible]:outline-ring', favorite && 'ring-2 ring-secondary')}>
             <CardContent><MenuImage key={item.imageUrl} url={item.imageUrl} /></CardContent>
             <CardHeader>
-              <CardTitle><h2 className="break-words"><Link to={`/menu/${item.id}`} className="outline-none after:absolute after:inset-0 after:content-['']">{item.name}</Link></h2></CardTitle>
+              <CardTitle><h2 className="break-words"><Link to={`/s/${encodeURIComponent(slug)}/menu/${item.id}`} className="outline-none after:absolute after:inset-0 after:content-['']">{item.name}</Link></h2></CardTitle>
               <CardAction>
                 <Button
                   type="button"
@@ -201,14 +227,15 @@ type DetailState =
   | { status: 'ready'; item: MenuItem }
 
 function MenuItemDetails() {
-  const { id = '' } = useParams()
+  const { slug = '', id = '' } = useParams()
+  const menuPath = `/s/${encodeURIComponent(slug)}`
   const [state, setState] = useState<DetailState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     const controller = new AbortController()
     setState({ status: 'loading' })
-    void fetch(`/api/menu-items/${encodeURIComponent(id)}`, { signal: controller.signal, cache: 'no-store' })
+    void fetch(`/api/shops/${encodeURIComponent(slug)}/menu-items/${encodeURIComponent(id)}`, { signal: controller.signal, cache: 'no-store' })
       .then(async response => {
         if (controller.signal.aborted) return
         if (response.status === 400 || response.status === 404) { setState({ status: 'missing' }); return }
@@ -217,11 +244,11 @@ function MenuItemDetails() {
         if (!controller.signal.aborted) setState({ status: 'ready', item: data.item })
       }).catch(() => { if (!controller.signal.aborted) setState({ status: 'error' }) })
     return () => controller.abort()
-  }, [id, attempt])
+  }, [slug, id, attempt])
 
   const title = state.status === 'ready' ? state.item.name : state.status === 'missing' ? 'Item not found' : 'Menu item'
   return <Shell title={title}>
-    <Button asChild variant="outline" size="lg" className="w-fit"><Link to="/">Back to menu</Link></Button>
+    <Button asChild variant="outline" size="lg" className="w-fit"><Link to={menuPath}>Back to menu</Link></Button>
     {state.status === 'loading' ? <section aria-busy="true" aria-label="Loading item">
         <p role="status" className="sr-only">Loading item…</p>
         <div className="grid gap-8 md:grid-cols-2" aria-hidden="true">
@@ -330,16 +357,49 @@ function Login() {
           <span role="status" className="sr-only">{pending ? 'Signing in…' : ''}</span>
         </FieldGroup>
       </form>}
-    <Button asChild variant="outline" size="lg" className="w-fit"><Link to="/">Back to menu</Link></Button>
+    <Button asChild variant="outline" size="lg" className="w-fit"><Link to="/">See all shops</Link></Button>
   </Shell>
 }
 
+function useManagedShops(enabled: boolean, onUnauthorized: () => void) {
+  const [shops, setShops] = useState<ManagedShop[] | null>(null)
+  const [error, setError] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    if (!enabled) return
+    const controller = new AbortController()
+    setError(false)
+    void fetch('/api/manager/shops', { credentials: 'same-origin', cache: 'no-store', signal: controller.signal })
+      .then(async response => {
+        if (response.status === 401) { onUnauthorized(); return }
+        if (!response.ok) throw new Error('Shops request failed')
+        const data: { shops: ManagedShop[] } = await response.json()
+        if (!controller.signal.aborted) setShops(data.shops)
+      }).catch(() => { if (!controller.signal.aborted) setError(true) })
+    return () => controller.abort()
+    // Deliberately not keyed on onUnauthorized: refetch only when enabled changes or on retry.
+  }, [enabled, attempt])
+  return {
+    shops, error,
+    retry: () => setAttempt(value => value + 1),
+    add: (shop: ManagedShop) => setShops(current => [...(current ?? []), shop]),
+  }
+}
+
+/** /panel is the Shop Board; /panel/shops/:shopId manages one shop's menu. */
 function Panel() {
+  const { shopId } = useParams()
   const { state, lastUser, retry, expire } = useManager()
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [pending, setPending] = useState(false)
   const signingOut = useRef(false)
   const [error, setError] = useState(false)
+  const managed = useManagedShops(lastUser !== null, expire)
+  const current = shopId ? managed.shops?.find(shop => shop.id === shopId.toLowerCase()) : undefined
+  const createOpen = !shopId && searchParams.get('new') === '1'
+  const setCreateOpen = (open: boolean) => setSearchParams(open ? { new: '1' } : {}, { replace: true })
+
   async function signOut() {
     if (signingOut.current) return
     signingOut.current = true
@@ -353,7 +413,9 @@ function Panel() {
     finally { signingOut.current = false; setPending(false) }
   }
   if (state.status === 'anonymous' && !lastUser) return <Navigate to="/panel/login" replace />
-  return <Shell title="Menu manager">
+
+  const title = !shopId ? 'Your shops' : current?.name ?? (managed.shops ? 'Shop not found' : 'Menu manager')
+  return <Shell title={title}>
     {!lastUser
       ? state.status === 'error'
         ? <Failure title="Could not load your panel" retry={retry}>Your session could not be verified. Check your connection and try again.</Failure>
@@ -362,24 +424,84 @@ function Panel() {
         <p className="break-words text-muted-foreground">Signed in as {lastUser.name} ({lastUser.username}).</p>
         {state.status === 'error' && <Failure title="Could not check your session" retry={retry}>Your open draft is still here. Check your connection and try again.</Failure>}
         {state.status === 'loading' && <p role="status">Checking your session…</p>}
-        <AdminMenu sessionExpired={state.status === 'anonymous'} onSessionExpired={expire} checkSession={retry} />
+        {!shopId
+          ? <ShopBoard shops={managed.shops} error={managed.error} retry={managed.retry} createOpen={createOpen} setCreateOpen={setCreateOpen}
+            onCreated={shop => { managed.add(shop); navigate(`/panel/shops/${shop.id}`) }} />
+          : managed.error ? <Failure title="Could not load your shops" retry={managed.retry}>Check your connection and try again.</Failure>
+          : managed.shops === null ? <p role="status">Loading shop…</p>
+          : !current ? <Empty className="border"><EmptyHeader><EmptyTitle>This shop isn’t in your account.</EmptyTitle><EmptyDescription>It may not exist, or another manager owns it.</EmptyDescription></EmptyHeader>
+            <Button asChild size="lg"><Link to="/panel">All shops</Link></Button></Empty>
+          : <>
+            <div className="flex flex-wrap items-center gap-3">
+              <ShopSwitcher shops={managed.shops} current={current} />
+              <Button asChild variant="outline" size="lg"><Link to={`/s/${current.slug}`}>View public menu</Link></Button>
+              <MenuQrDialog shopSlug={current.slug} shopName={current.name} />
+            </div>
+            <AdminMenu key={current.id} shopId={current.id} sessionExpired={state.status === 'anonymous'} onSessionExpired={expire} checkSession={retry} />
+          </>}
       </>}
     {error && <Failure title="Could not sign out">Your session may still be active. Check your connection and try signing out again.</Failure>}
     <div className="flex flex-wrap gap-3">
-      <Button asChild variant="outline" size="lg"><Link to="/">View public menu</Link></Button>
-      {lastUser && <MenuQrDialog />}
+      {shopId && <Button asChild variant="outline" size="lg"><Link to="/panel">All shops</Link></Button>}
       <Button size="lg" onClick={signOut} disabled={pending}>{pending ? 'Signing out…' : 'Sign out'}</Button>
     </div>
     <span className="sr-only" role="status">{pending ? 'Signing out…' : ''}</span>
   </Shell>
 }
 
+/** Public directory at /: every shop links to its own menu. */
+function ShopDirectory() {
+  const [shops, setShops] = useState<PublicShop[] | null>(null)
+  const [error, setError] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    setError(false)
+    setShops(null)
+    void fetch('/api/shops', { signal: controller.signal, cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok) throw new Error('Shops request failed')
+        const data: { shops: PublicShop[] } = await response.json()
+        if (!controller.signal.aborted) setShops(data.shops)
+      }).catch(() => { if (!controller.signal.aborted) setError(true) })
+    return () => controller.abort()
+  }, [attempt])
+  return <Shell title="Shops">
+    <p className="text-muted-foreground">Choose a shop to see its menu.</p>
+    {error ? <Failure title="Could not load shops" retry={() => setAttempt(value => value + 1)}>Check your connection and try again.</Failure>
+      : shops === null ? <section aria-busy="true" aria-label="Loading shops"><p role="status" className="sr-only">Loading shops…</p>
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3" aria-hidden="true">{[0, 1, 2].map(key => <Skeleton key={key} className="h-28 motion-reduce:animate-none" />)}</div></section>
+      : shops.length === 0 ? <Empty className="border"><EmptyHeader><EmptyTitle>No shops yet.</EmptyTitle><EmptyDescription>Please check back later.</EmptyDescription></EmptyHeader></Empty>
+      : <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{shops.map(shop => <li key={shop.slug} className="min-w-0">
+        <Card className="relative h-full transition-shadow hover:shadow-md has-[a:focus-visible]:ring-[3px] has-[a:focus-visible]:ring-ring motion-reduce:transition-none">
+          <CardHeader>
+            <CardTitle><h2 className="break-words">
+              <Link to={`/s/${shop.slug}`} className="outline-none after:absolute after:inset-0 after:rounded-[inherit] after:content-['']">{shop.name}</Link>
+            </h2></CardTitle>
+          </CardHeader>
+          <CardContent className="text-sm text-muted-foreground">{shopPlace(shop) ?? 'View menu'}</CardContent>
+        </Card>
+      </li>)}</ul>}
+  </Shell>
+}
+
+function ShopContact({ shop }: { shop: PublicShop }) {
+  const address = [shop.addressLine, shopPlace(shop)].filter(Boolean).join(', ')
+  if (!address && !shop.phone) return null
+  return <p className="flex flex-wrap gap-x-4 gap-y-1 break-words">
+    {address && <span className="flex items-start gap-1.5"><MapPin className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{address}</span>}
+    {shop.phone && <a href={`tel:${shop.phone}`} className="flex items-center gap-1.5 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"><Phone className="size-4" aria-hidden="true" />{shop.phone}</a>}
+  </p>
+}
+
 export function App() {
   return <Routes>
-    <Route path="/" element={<PublicMenu />} />
-    <Route path="/menu/:id" element={<MenuItemDetails />} />
+    <Route path="/" element={<ShopDirectory />} />
+    <Route path="/s/:slug" element={<PublicMenuPage />} />
+    <Route path="/s/:slug/menu/:id" element={<MenuItemDetails />} />
     <Route path="/panel/login" element={<Login />} />
     <Route path="/panel" element={<Panel />} />
-    <Route path="*" element={<Shell title="Page not found"><p>This page does not exist.</p><Button asChild size="lg" className="w-fit"><Link to="/">Back to menu</Link></Button></Shell>} />
+    <Route path="/panel/shops/:shopId" element={<Panel />} />
+    <Route path="*" element={<Shell title="Page not found"><p>This page does not exist.</p><Button asChild size="lg" className="w-fit"><Link to="/">See all shops</Link></Button></Shell>} />
   </Routes>
 }

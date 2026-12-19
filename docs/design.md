@@ -7,19 +7,24 @@ Light-only interface, standard shadcn/ui foundation, green primary actions and o
 Define colors centrally using shadcn semantic CSS variables and Tailwind theme tokens. Green maps to primary/action and focus treatment; orange maps to secondary highlights, not destructive actions. Use neutral light surfaces, dark readable text, muted supporting text, and a distinct destructive token. Verify contrast in the final palette; do not use pale orange text on white. Use the system sans-serif stack and a consistent spacing scale. No dark-mode toggle.
 
 ## Surfaces
-### Public menu `/`
-- Mobile-first page headed “Menu”; do not invent restaurant branding.
+### Shop directory `/`
+- Page headed “Shops” with “Choose a shop to see its menu.” Responsive cards (1 column, 2 from `sm`, 3 from `lg`), sorted by name. Each card shows the shop name as a stretched link to `/s/:slug` and its township/region (or “View menu”), with the same 3px focus ring as menu cards.
+- States: skeleton cards with loading text; “Could not load shops” with Try again; “No shops yet.”
+
+### Shop menu `/s/:slug`
+- Mobile-first page headed with the shop's name (from the shop record; do not invent branding). Below it, the address line with township/region (map-pin icon) and a tappable `tel:` phone link when present, then “Food and drinks. All prices in Myanmar kyat (MMK).”
+- An unknown slug shows “Shop not found” / “There is no shop at this address.” with “See all shops”.
 - Responsive item cards: minimum two columns, three columns at Tailwind's `lg` breakpoint (1,024px); loading placeholders use the same grid. Each card shows an image when supplied, name, optional description, and formatted price. Verified without horizontal overflow at 320px, 390px, 768px, and 1,280px widths.
-- Each card's item name is a link to `/menu/:id`, stretched over the whole card; the heart button sits above it and does not navigate. Keyboard focus on the link draws a 2px ring-colour outline, offset 2px outside the card.
+- Each card's item name is a link to `/s/:slug/menu/:id`, stretched over the whole card; the heart button sits above it and does not navigate. Keyboard focus on the link draws a 2px ring-colour outline, offset 2px outside the card.
 - Dietary badges sit under the card header: “Halal” (muted), “Vegetarian” with a leaf or “Vegan” with a sprout (green on accent; vegan replaces vegetarian), and 1–3 flames with “Mild” / “Medium” / “Hot” (orange on secondary, with screen-reader text “Spice level:”). Only marked attributes render; never “Not halal”.
-- A heart toggle in each card header uses lucide-react, accessible labels (“Add to favorites” / “Remove from favorites”), and `aria-pressed`. Favorited cards and buttons use the orange secondary treatment; unfavorited cards keep the default treatment. Selections restore synchronously from `emenu:favorites:v1`, stale item IDs are pruned, and blocked storage shows an in-page notice while keeping the current session's picks.
-- Once items load, a labeled “Search the menu” input sits above the grid with the match count below it (“30 items” / “6 of 30 items match”, a polite status). A non-empty query shows a Clear search button next to the input; clearing returns focus to the input. No matches shows “No items match “query”.” with its own Clear search button, never the “No menu items yet.” state. Loading, empty-menu, and fetch-error states show no search input.
+- A heart toggle in each card header uses lucide-react, accessible labels (“Add to favorites” / “Remove from favorites”), and `aria-pressed`. Favorited cards and buttons use the orange secondary treatment; unfavorited cards keep the default treatment. Selections restore synchronously from `emenu:favorites:v2:<slug>` (one list per shop), stale item IDs are pruned within that shop only, and blocked storage shows an in-page notice while keeping the current session's picks.
+- Once items load, a labeled “Search the menu” input sits above the grid with the match count below it (“30 items” / “6 of 30 items match”, singular for one item, a polite status). A non-empty query shows a Clear search button next to the input; clearing returns focus to the input. No matches shows “No items match “query”.” with its own Clear search button, never the “No menu items yet.” state. Loading, empty-menu, and fetch-error states show no search input.
 - Stable card image proportions; missing or failed images do not hide text or leave broken-image icons.
 - No edit controls, customer login, cart, ordering button, category filters, or fabricated reviews.
 
-### Item details `/menu/:id`
-- Item name as the page heading (long names wrap), a Back to menu link shown in every state, then image beside price, dietary badges (same as the card), and description from `md` (768px) up, stacked below it. No description renders no description block.
-- States: skeleton with accessible loading text; “Could not load this item” with Try again; “Item not found” / “This item isn’t on the menu.” (404 or invalid ID); failed or missing images show “Image unavailable” without hiding text or price.
+### Item details `/s/:slug/menu/:id`
+- Item name as the page heading (long names wrap), a Back to menu link to `/s/:slug` shown in every state, then image beside price, dietary badges (same as the card), and description from `md` (768px) up, stacked below it. No description renders no description block.
+- States: skeleton with accessible loading text; “Could not load this item” with Try again; “Item not found” / “This item isn’t on the menu.” (404, invalid ID, or an item from another shop); failed or missing images show “Image unavailable” without hiding text or price.
 - No favorites, edit controls, ordering, or new fields on this page.
 
 ### Sign-in `/panel/login`
@@ -28,10 +33,18 @@ Define colors centrally using shadcn semantic CSS variables and Tailwind theme t
 - Disable repeated submission while pending and announce errors accessibly.
 - Successful sign-in opens `/panel`; an already authenticated visitor need not sign in again.
 
-### Manager panel `/panel`
-- Heading, public menu link, “Show menu QR”, sign-out, and “Add item” action.
-- “Show menu QR” opens a Dialog titled “Menu QR code” with a black-on-white QR (4-module quiet zone), the encoded URL as text, Close, and “Print QR code”. The code is generated in the browser. A local or unset address shows a warning (development) or an error with no code and Print disabled (production). Printing shows only a handout: “Menu” heading, a 90 mm code, and the URL; no navigation, dialog controls, or manager details. No “printed” confirmation, because the page cannot know whether printing happened.
-- Responsive item list with name, price, edit, and delete controls. Prefer readable cards on narrow screens over horizontal overflow.
+### Shop Board `/panel`
+- Page headed “Your shops”, then “Signed in as …”, then a “Shop board (N)” section: a grid (1 column, 2 from `sm`, 3 from `lg`) of the manager's own shops, oldest first. Each card: store icon and name, `/s/<slug>`, township/region when set, item count, a primary “Manage menu” button (`/panel/shops/:shopId`) and an outline “View” button (public menu).
+- The last grid cell is always a **placeholder card**: dashed border, circled plus icon, “New shop”, “Add another restaurant or branch”. It is a real button (keyboard focusable, hover/focus turn it green) that opens the New shop dialog. A manager with no shops sees only this card.
+- New shop dialog (`/panel?new=1`, so the switcher can open it): Shop name, Web address (slug; follows the name until edited, hint shows `/s/<slug>` and that it cannot be changed later), Phone (accepts `09 123 456 789`, sent as E.164), Address, Township, Region or state. Validate on blur and submit; a taken slug puts the server message on the slug field, focuses it, and keeps every entry. Success adds the shop and opens its menu manager.
+- States: skeleton cards; “Could not load your shops” with Try again.
+
+### Shop menu manager `/panel/shops/:shopId`
+- Page headed with the shop name. Toolbar: **shop switcher**, “View public menu” (`/s/:slug`), “Show menu QR”. “All shops” and “Sign out” sit at the bottom.
+- Shop switcher: an outline button with a store icon, the current shop name (truncated), and an up/down chevron; accessible name “Switch shop. Current shop: <name>”. It opens a shadcn DropdownMenu labeled “Your shops” listing every owned shop (check mark and `aria-current` on the current one), a separator, “All shops”, and “New shop…”. Works by mouse and keyboard (Enter/ArrowDown open, arrows move, Enter selects); fits a 390px screen.
+- A shop ID that is not in the manager's account shows “This shop isn't in your account.” with “All shops”, and no item controls.
+- “Show menu QR” opens a Dialog titled “Menu QR code” with a black-on-white QR (4-module quiet zone), the encoded URL as text, Close, and “Print QR code”. The code is generated in the browser. A local or unset address shows a warning (development) or an error with no code and Print disabled (production). It encodes this shop's `/s/<slug>`. Printing shows only a handout: the shop name, a “Menu” heading, a 90 mm code, and the URL; no navigation, dialog controls, or manager details. No “printed” confirmation, because the page cannot know whether printing happened.
+- “Menu items (N)” with “Add item”, then a responsive item list with name, price, edit, and delete controls, for this shop only. Prefer readable cards on narrow screens over horizontal overflow.
 - Create/edit form: name, optional description, price in whole MMK, optional image URL, a “Dietary information” fieldset (Halal with “only if the ingredients and preparation are halal”, Vegetarian, Vegan; checking Vegan checks Vegetarian, unchecking Vegetarian unchecks Vegan), and a Spice level radio group (Not spicy, Mild, Medium, Hot). The admin list shows the same badges as the public card. Accept a local `/api/images/...` raster path or an external HTTPS URL, with a local example in helper text. Price accepts only whole-kyat integer text from 0 to 2,147,483,647; do not round or truncate decimals. Labels stay above fields. Validate on blur and submit, then revalidate an errored field as it is corrected.
 - Use a consistent shadcn Dialog or Sheet form with an accessible title. Preserve entered values after failed saves.
 - Confirm deletion in an AlertDialog naming the item. Cancel is safe; pending confirmation cannot issue duplicate deletes.
@@ -40,8 +53,9 @@ Define colors centrally using shadcn semantic CSS variables and Tailwind theme t
 ## State contract
 | State | Public menu | Manager panel |
 | --- | --- | --- |
-| Loading | Skeletons and accessible loading text | Session loading gate, then item skeletons |
-| Empty | “No menu items yet.” | Empty state with Add item action |
+| Loading | Skeletons and accessible loading text | Session loading gate, then shop or item skeletons |
+| Empty | Directory: “No shops yet.” Shop: “No menu items yet.” | Shop Board: only the New shop placeholder card. Shop: empty state with Add item action |
+| Not found | “Shop not found” (unknown slug), “Item not found” | “This shop isn't in your account.” |
 | Error | Clear fetch error and retry | List errors offer retry; field and mutation errors retain entered values and the open form/confirmation |
 | Ready | Menu cards | Item list and actions |
 | Pending | Not applicable to read-only actions | Disable duplicate mutation; show progress |

@@ -44,6 +44,9 @@ export const sampleItems: readonly SampleItem[] = [
   { name: 'Bottled Water', description: 'A chilled bottle of drinking water.', priceMinor: 1000, vegetarian: true, vegan: true, spice: 0 },
 ]
 
+/** Default shop for the sample items and for items that existed before shops (migration 4). */
+export const demoShop = { id: 'e6e5a000-0000-4000-8000-000000000001', slug: 'demo', name: 'eMenu Demo' } as const
+
 export function sampleItemId(index: number): string {
   return `e6e00000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`
 }

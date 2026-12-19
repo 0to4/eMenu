@@ -27,6 +27,7 @@ type Draft = { name: string; description: string; priceMinor: string; imageUrl: 
 type FieldName = keyof Draft
 type FieldErrors = Partial<Record<FieldName, string>>
 type SessionProps = { sessionExpired: boolean; onSessionExpired: () => void; checkSession: () => void }
+const itemsUrl = (shopId: string) => `/api/manager/shops/${encodeURIComponent(shopId)}/menu-items`
 const fields: FieldName[] = ['name', 'description', 'priceMinor', 'imageUrl']
 const price = new Intl.NumberFormat('en-MM', {
   style: 'currency', currency: 'MMK', currencyDisplay: 'code',
@@ -102,7 +103,8 @@ function Thumbnail({ url }: { url: string | null }) {
   </div>
 }
 
-function ItemEditor({ item, online, session, onSaved, onClose, restoreFocus }: {
+function ItemEditor({ shopId, item, online, session, onSaved, onClose, restoreFocus }: {
+  shopId: string
   item: MenuItem | null
   online: boolean
   session: SessionProps
@@ -161,7 +163,7 @@ function ItemEditor({ item, online, session, onSaved, onClose, restoreFocus }: {
     setPending(true)
     setError(null)
     try {
-      const response = await requireSuccess(await fetch(item ? `/api/menu-items/${encodeURIComponent(item.id)}` : '/api/menu-items', {
+      const response = await requireSuccess(await fetch(item ? `${itemsUrl(shopId)}/${encodeURIComponent(item.id)}` : itemsUrl(shopId), {
         method: item ? 'PATCH' : 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: draft.name.trim(), description: draft.description.trim() || null, priceMinor: Number(draft.priceMinor.trim()), imageUrl: draft.imageUrl.trim() || null, ...diet }),
       }))
@@ -271,8 +273,8 @@ function ItemEditor({ item, online, session, onSaved, onClose, restoreFocus }: {
   </Dialog>
 }
 
-function DeleteItem({ item, online, session, onDeleted, onClose, restoreFocus }: {
-  item: MenuItem; online: boolean; session: SessionProps; onDeleted: () => void; onClose: () => void; restoreFocus: () => void
+function DeleteItem({ shopId, item, online, session, onDeleted, onClose, restoreFocus }: {
+  shopId: string; item: MenuItem; online: boolean; session: SessionProps; onDeleted: () => void; onClose: () => void; restoreFocus: () => void
 }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -285,7 +287,7 @@ function DeleteItem({ item, online, session, onDeleted, onClose, restoreFocus }:
     setPending(true)
     setError(null)
     try {
-      const response = await requireSuccess(await fetch(`/api/menu-items/${encodeURIComponent(item.id)}`, { method: 'DELETE', credentials: 'same-origin' }))
+      const response = await requireSuccess(await fetch(`${itemsUrl(shopId)}/${encodeURIComponent(item.id)}`, { method: 'DELETE', credentials: 'same-origin' }))
       if (response.status !== 204) throw new Error('Deletion was not confirmed')
       onDeleted()
     } catch (failure) {
@@ -311,7 +313,7 @@ function DeleteItem({ item, online, session, onDeleted, onClose, restoreFocus }:
   </AlertDialog>
 }
 
-export function AdminMenu(session: SessionProps) {
+export function AdminMenu({ shopId, ...session }: SessionProps & { shopId: string }) {
   const [items, setItems] = useState<MenuItem[] | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -330,14 +332,14 @@ export function AdminMenu(session: SessionProps) {
   useEffect(() => {
     const controller = new AbortController()
     setLoadError(false)
-    void fetch('/api/menu-items', { signal: controller.signal, cache: 'no-store' })
+    void fetch(itemsUrl(shopId), { credentials: 'same-origin', signal: controller.signal, cache: 'no-store' })
       .then(requireSuccess)
       .then(async response => {
         const data: { items: MenuItem[] } = await response.json()
         if (!controller.signal.aborted) setItems(data.items)
       }).catch(() => { if (!controller.signal.aborted) setLoadError(true) })
     return () => controller.abort()
-  }, [attempt])
+  }, [shopId, attempt])
   function restoreFocus() {
     if (actionTrigger.current?.isConnected) actionTrigger.current.focus()
     else addButton.current?.focus()
@@ -345,7 +347,7 @@ export function AdminMenu(session: SessionProps) {
   function add(trigger: HTMLElement) { actionTrigger.current = trigger; setEditor({ item: null }); setNotice(null) }
   return <section className="flex min-w-0 flex-col gap-5" aria-labelledby="manager-items-heading">
     <div className="flex flex-wrap items-center justify-between gap-4">
-      <div className="flex flex-col gap-1"><h2 id="manager-items-heading" className="text-2xl font-semibold tracking-tight">Menu items{items !== null ? ` (${items.length})` : ''}</h2><p className="text-sm text-muted-foreground">Manage the food and drinks on your public menu.</p></div>
+      <div className="flex flex-col gap-1"><h2 id="manager-items-heading" className="text-2xl font-semibold tracking-tight">Menu items{items !== null ? ` (${items.length})` : ''}</h2><p className="text-sm text-muted-foreground">Manage the food and drinks on this shop’s public menu.</p></div>
       {items !== null && <Button ref={addButton} className="min-h-11" onClick={event => add(event.currentTarget)}><Plus data-icon="inline-start" />Add item</Button>}
     </div>
     {!online && <Alert><WifiOff /><AlertTitle>You are offline</AlertTitle><AlertDescription>Menu changes cannot be sent. Any open draft stays in this tab. Reconnect and retry explicitly.</AlertDescription></Alert>}
@@ -361,7 +363,7 @@ export function AdminMenu(session: SessionProps) {
         </div>
         <div className="flex shrink-0 gap-2 sm:ml-auto"><Button variant="outline" className="min-h-11 flex-1 sm:flex-none" aria-label={`Edit ${item.name}`} onClick={event => { actionTrigger.current = event.currentTarget; setEditor({ item }); setNotice(null) }}><Pencil data-icon="inline-start" />Edit</Button><Button variant="outline" className="min-h-11 flex-1 sm:flex-none" aria-label={`Delete ${item.name}`} onClick={event => { actionTrigger.current = event.currentTarget; setDeleting(item); setNotice(null) }}><Trash2 data-icon="inline-start" />Delete</Button></div>
       </li>)}</ul>}
-    {editor && <ItemEditor item={editor.item} online={online} session={session} restoreFocus={restoreFocus} onClose={() => setEditor(null)} onSaved={saved => {
+    {editor && <ItemEditor shopId={shopId} item={editor.item} online={online} session={session} restoreFocus={restoreFocus} onClose={() => setEditor(null)} onSaved={saved => {
       setItems(current => {
         if (!current) return [saved]
         if (current.some(item => item.id === saved.id)) return current.map(item => item.id === saved.id ? saved : item)
@@ -369,7 +371,7 @@ export function AdminMenu(session: SessionProps) {
       })
       setNotice(`Saved “${saved.name}”.`)
     }} />}
-    {deleting && <DeleteItem item={deleting} online={online} session={session} restoreFocus={restoreFocus} onClose={() => setDeleting(null)} onDeleted={() => {
+    {deleting && <DeleteItem shopId={shopId} item={deleting} online={online} session={session} restoreFocus={restoreFocus} onClose={() => setDeleting(null)} onDeleted={() => {
       setItems(current => current?.filter(item => item.id !== deleting.id) ?? null)
       setNotice(`Deleted “${deleting.name}”.`)
       setDeleting(null)
