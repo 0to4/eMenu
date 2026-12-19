@@ -6,6 +6,7 @@
 - Menu Manager can create, read, update, and delete menu items.
 - Images use URLs, not uploaded files.
 - Customers can read the menu.
+- Customers can mark menu items as favorites; selections are kept in browser localStorage without an account.
 - Panel and menu use Vite + React and shadcn/ui.
 - API uses Hono; persistence uses SQLite.
 - Authentication uses Better Auth with username and password.
@@ -26,7 +27,7 @@ These make the initial build concrete; they are not additional user requirements
 - Successful writes are visible on the next public fetch/reload. No live synchronization requirement.
 
 ## Out of scope
-Ordering, carts, payments, reservations, QR generation, uploads, customer authentication, public manager signup, password-reset UI, staff administration, multiple restaurants, analytics, search, filters, dark mode, and localization. Do not implement them without a new request.
+Ordering, carts, payments, reservations, QR generation, uploads, customer authentication, public manager signup, password-reset UI, staff administration, multiple restaurants, analytics, search, filters, a separate favorites page, dark mode, and localization. Do not implement them without a new request.
 
 ## Acceptance criteria
 | ID | Observable behavior |
@@ -40,6 +41,8 @@ Ordering, carts, payments, reservations, QR generation, uploads, customer authen
 | MENU-4 | Invalid names, prices, and image URLs are rejected by the API without corrupting stored data. |
 | PUBLIC-1 | An anonymous customer sees all menu items without manager controls or sign-in prompts. |
 | PUBLIC-2 | Empty menu, fetch failure, and broken image states remain readable and usable on mobile and desktop. |
+| FAV-1 | Every customer menu card has a heart toggle labeled “Add to favorites” or “Remove from favorites” that reports `aria-pressed`, updates immediately, and does not navigate away. |
+| FAV-2 | Favorites are restored after reload from `emenu:favorites:v1`; malformed data and storage failures do not crash the app, failures keep the current session's picks with a helpful message, and unavailable item IDs are discarded. |
 | UI-1 | Forms and controls work by keyboard, have accessible names, and show pending, success, and error feedback. |
 
 ## Decisions needed at implementation time

@@ -10,6 +10,7 @@ Define colors centrally using shadcn semantic CSS variables and Tailwind theme t
 ### Public menu `/`
 - Mobile-first page headed “Menu”; do not invent restaurant branding.
 - Responsive item cards: minimum two columns, three columns at Tailwind's `lg` breakpoint (1,024px); loading placeholders use the same grid. Each card shows an image when supplied, name, optional description, and formatted price. Verified without horizontal overflow at 320px, 390px, 768px, and 1,280px widths.
+- A heart toggle in each card header uses lucide-react, accessible labels (“Add to favorites” / “Remove from favorites”), and `aria-pressed`. Favorited cards and buttons use the orange secondary treatment; unfavorited cards keep the default treatment. Selections restore synchronously from `emenu:favorites:v1`, stale item IDs are pruned, and blocked storage shows an in-page notice while keeping the current session's picks.
 - Stable card image proportions; missing or failed images do not hide text or leave broken-image icons.
 - No edit controls, customer login, cart, ordering button, filters, or fabricated reviews.
 
