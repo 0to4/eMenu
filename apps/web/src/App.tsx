@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
-import { AlertCircle, Heart, Search, X } from 'lucide-react'
+import { Link, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
+import { AlertCircle, ArrowLeft, Heart, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
@@ -155,10 +155,19 @@ function PublicMenu() {
       : <ul className="grid grid-cols-2 gap-5 lg:grid-cols-3">{visibleItems.map(item => {
         const favorite = favoriteIds.has(item.id)
         return <li key={item.id} className="min-w-0">
-          <Card className={cn('h-full', favorite && 'ring-2 ring-secondary')}>
+          <Card className={cn(
+            'relative h-full transition-shadow hover:shadow-md motion-reduce:transition-none',
+            favorite && 'ring-2 ring-secondary',
+            'has-[a:focus-visible]:ring-[3px] has-[a:focus-visible]:ring-ring',
+          )}>
             <CardContent><MenuImage key={item.imageUrl} url={item.imageUrl} /></CardContent>
             <CardHeader>
-              <CardTitle><h2 className="break-words">{item.name}</h2></CardTitle>
+              <CardTitle>
+                <h2 className="break-words">
+                  {/* Stretched link: the ::after box makes the whole card the click target. */}
+                  <Link to={`/menu/${item.id}`} className="outline-none after:absolute after:inset-0 after:rounded-[inherit] after:content-['']">{item.name}</Link>
+                </h2>
+              </CardTitle>
               <CardAction>
                 <Button
                   type="button"
@@ -167,7 +176,7 @@ function PublicMenu() {
                   aria-label={favorite ? 'Remove from favorites' : 'Add to favorites'}
                   aria-pressed={favorite}
                   className={cn(
-                    'min-h-11 min-w-11 rounded-full border border-border/70',
+                    'relative z-10 min-h-11 min-w-11 rounded-full border border-border/70',
                     favorite
                       ? 'bg-secondary text-secondary-foreground hover:bg-secondary hover:text-secondary-foreground'
                       : 'text-muted-foreground hover:bg-secondary hover:text-secondary-foreground',
@@ -188,6 +197,64 @@ function PublicMenu() {
         </li>
       })}</ul>}
       </>}
+  </Shell>
+}
+
+type DetailState =
+  | { status: 'loading' }
+  | { status: 'error' }
+  | { status: 'missing' }
+  | { status: 'ready'; item: MenuItem }
+
+function MenuItemDetails() {
+  const { id = '' } = useParams()
+  const [state, setState] = useState<DetailState>({ status: 'loading' })
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setState({ status: 'loading' })
+    void fetch(`/api/menu-items/${encodeURIComponent(id)}`, { signal: controller.signal, cache: 'no-store' })
+      .then(async response => {
+        // 400 = not a valid item ID, 404 = no such item. Both mean "this link leads nowhere".
+        if (response.status === 400 || response.status === 404) {
+          if (!controller.signal.aborted) setState({ status: 'missing' })
+          return
+        }
+        if (!response.ok) throw new Error('Item request failed')
+        const data: { item: MenuItem } = await response.json()
+        if (!controller.signal.aborted) setState({ status: 'ready', item: data.item })
+      }).catch(() => { if (!controller.signal.aborted) setState({ status: 'error' }) })
+    return () => controller.abort()
+  }, [id, attempt])
+
+  const backLink = <Button asChild variant="outline" size="lg" className="w-fit"><Link to="/"><ArrowLeft aria-hidden="true" />Back to menu</Link></Button>
+
+  if (state.status === 'ready') {
+    const { item } = state
+    return <Shell title={item.name}>
+      {backLink}
+      <article className="grid gap-8 md:grid-cols-2 md:items-start">
+        <div className="overflow-hidden rounded-xl border"><MenuImage key={item.imageUrl} url={item.imageUrl} /></div>
+        <div className="flex min-w-0 flex-col gap-5">
+          <p className="text-2xl font-semibold text-secondary-foreground">{price.format(item.priceMinor)}</p>
+          {item.description && <p className="whitespace-pre-line break-words text-lg leading-relaxed text-muted-foreground">{item.description}</p>}
+        </div>
+      </article>
+    </Shell>
+  }
+
+  return <Shell title={state.status === 'missing' ? 'Item not found' : 'Menu item'}>
+    {state.status === 'loading' ? <section aria-busy="true" aria-label="Loading menu item" className="flex flex-col gap-8">
+        <p role="status" className="sr-only">Loading menu item…</p>
+        <div className="grid gap-8 md:grid-cols-2" aria-hidden="true">
+          <Skeleton className="aspect-[4/3] motion-reduce:animate-none" />
+          <div className="flex flex-col gap-4"><Skeleton className="h-8 w-32 motion-reduce:animate-none" /><Skeleton className="h-24 motion-reduce:animate-none" /></div>
+        </div>
+      </section>
+      : state.status === 'error' ? <Failure title="Could not load this item" retry={() => setAttempt(value => value + 1)}>Check your connection and try again.</Failure>
+      : <Empty className="border"><EmptyHeader><EmptyTitle>This item isn’t on the menu.</EmptyTitle><EmptyDescription>It may have been removed, or the link is incorrect.</EmptyDescription></EmptyHeader></Empty>}
+    {backLink}
   </Shell>
 }
 
@@ -325,6 +392,7 @@ function Panel() {
 export function App() {
   return <Routes>
     <Route path="/" element={<PublicMenu />} />
+    <Route path="/menu/:id" element={<MenuItemDetails />} />
     <Route path="/panel/login" element={<Login />} />
     <Route path="/panel" element={<Panel />} />
     <Route path="*" element={<Shell title="Page not found"><p>This page does not exist.</p><Button asChild size="lg" className="w-fit"><Link to="/">Back to menu</Link></Button></Shell>} />

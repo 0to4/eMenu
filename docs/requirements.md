@@ -6,6 +6,7 @@
 - Menu Manager can create, read, update, and delete menu items.
 - Images use URLs, not uploaded files.
 - Customers can read the menu.
+- Customers can open a menu item's details page at `/menu/:id` from the public menu (issue #2).
 - Customers can mark menu items as favorites; selections are kept in browser localStorage without an account.
 - Customers can search the public menu by item name and description. Search is client-side over the already-loaded items (issue #5).
 - Panel and menu use Vite + React and shadcn/ui.
@@ -19,7 +20,7 @@
 These make the initial build concrete; they are not additional user requirements. Change them only through an explicit documented decision.
 - One restaurant, one shared menu. Every provisioned manager can manage the entire menu. No tenant or restaurant ownership model.
 - “Menu CRUD” means CRUD of individual food/drink items, not multiple menu collections.
-- One Vite app serves the public menu at `/`, sign-in at `/panel/login`, and the protected panel at `/panel`.
+- One Vite app serves the public menu at `/`, item details at `/menu/:id`, sign-in at `/panel/login`, and the protected panel at `/panel`.
 - Customers are anonymous; they need no accounts.
 - Manager accounts are provisioned by an operator, never through public registration. No manager-management UI.
 - Menu fields: name, optional description, price, optional image URL. No categories, availability flags, or custom ordering.
@@ -42,6 +43,8 @@ Ordering, carts, payments, reservations, QR generation, uploads, customer authen
 | MENU-4 | Invalid names, prices, and image URLs are rejected by the API without corrupting stored data. |
 | PUBLIC-1 | An anonymous customer sees all menu items without manager controls or sign-in prompts. |
 | PUBLIC-2 | Empty menu, fetch failure, and broken image states remain readable and usable on mobile and desktop. |
+| DETAIL-1 | An anonymous customer opens an item from the menu grid and sees its persisted image, name, description when present, and whole-kyat price. Direct links and refresh load the same item without authentication; manager edits appear on the next fetch. Back to menu and browser back both return to the menu. |
+| DETAIL-2 | A deleted or nonexistent item shows a not-found state with a way back; invalid IDs are rejected by the API with 400 and no internal details. Network failures offer retry; missing or broken images keep the text and price visible. The card link has an accessible name, visible keyboard focus, and works on mobile. |
 | FAV-1 | Every customer menu card has a heart toggle labeled “Add to favorites” or “Remove from favorites” that reports `aria-pressed`, updates immediately, and does not navigate away. |
 | FAV-2 | Favorites are restored after reload from `emenu:favorites:v1`; malformed data and storage failures do not crash the app, failures keep the current session's picks with a helpful message, and unavailable item IDs are discarded. |
 | SEARCH-1 | An anonymous customer finds items by partial name or description. Matching is a case-insensitive literal substring (not HTML or a regular expression) and ignores surrounding whitespace; items without a description still match by name. An empty or whitespace-only query shows every item in its original order. Typing does not send API requests. |
