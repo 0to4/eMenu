@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+import { AlertCircle, Heart } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { authClient } from '@/lib/auth-client'
+import { pruneFavorites, readFavorites, writeFavorites } from '@/lib/favorites'
+import { cn } from '@/lib/utils'
 import { AdminMenu, type MenuItem } from '@/components/AdminMenu'
 
 type Manager = { id: string; username: string; name: string }
@@ -53,6 +56,21 @@ function PublicMenu() {
   const [items, setItems] = useState<MenuItem[] | null>(null)
   const [error, setError] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const [storedFavorites] = useState(readFavorites)
+  const [favoriteIds, setFavoriteIds] = useState<ReadonlySet<string>>(() => new Set(storedFavorites.ids))
+  const [favoritesUnavailable, setFavoritesUnavailable] = useState(storedFavorites.unavailable)
+
+  useEffect(() => {
+    setFavoritesUnavailable(!writeFavorites(favoriteIds))
+  }, [favoriteIds])
+
+  useEffect(() => {
+    if (!items) return
+    const availableIds = new Set(items.map(item => item.id))
+    const remaining = pruneFavorites(favoriteIds, availableIds)
+    if (remaining.length !== favoriteIds.size) setFavoriteIds(new Set(remaining))
+  }, [items, favoriteIds])
+
   useEffect(() => {
     const controller = new AbortController()
     setError(false)
@@ -65,22 +83,64 @@ function PublicMenu() {
       }).catch(() => { if (!controller.signal.aborted) setError(true) })
     return () => controller.abort()
   }, [attempt])
+
+  function toggleFavorite(id: string) {
+    setFavoriteIds(current => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
   return <Shell title="Menu">
     <p className="text-muted-foreground">Food and drinks. All prices in Myanmar kyat (MMK).</p>
+    {favoritesUnavailable && <Alert className="max-w-2xl">
+      <AlertCircle />
+      <AlertTitle>Favorites aren’t being saved</AlertTitle>
+      <AlertDescription>Your picks will stay for this visit. Allow site storage in your browser to keep them after you leave.</AlertDescription>
+    </Alert>}
     {error ? <Failure title="Could not load the menu" retry={() => setAttempt(value => value + 1)}>Check your connection and try again.</Failure>
       : items === null ? <section aria-busy="true" aria-label="Loading menu">
         <p role="status" className="sr-only">Loading menu…</p>
         <div className="grid grid-cols-2 gap-5 lg:grid-cols-3" aria-hidden="true">{[0, 1, 2].map(id => <Skeleton key={id} className="h-80 motion-reduce:animate-none" />)}</div>
       </section>
       : items.length === 0 ? <Empty className="border"><EmptyHeader><EmptyTitle>No menu items yet.</EmptyTitle><EmptyDescription>Please check back later.</EmptyDescription></EmptyHeader></Empty>
-      : <ul className="grid grid-cols-2 gap-5 lg:grid-cols-3">{items.map(item => <li key={item.id} className="min-w-0">
-        <Card className="h-full">
-          <CardContent><MenuImage key={item.imageUrl} url={item.imageUrl} /></CardContent>
-          <CardHeader><CardTitle><h2 className="break-words">{item.name}</h2></CardTitle></CardHeader>
-          {item.description && <CardContent><p className="whitespace-pre-line break-words leading-relaxed text-muted-foreground">{item.description}</p></CardContent>}
-          <CardFooter className="mt-auto"><p className="font-semibold text-secondary-foreground">{price.format(item.priceMinor)}</p></CardFooter>
-        </Card>
-      </li>)}</ul>}
+      : <ul className="grid grid-cols-2 gap-5 lg:grid-cols-3">{items.map(item => {
+        const favorite = favoriteIds.has(item.id)
+        return <li key={item.id} className="min-w-0">
+          <Card className={cn('h-full', favorite && 'ring-2 ring-secondary')}>
+            <CardContent><MenuImage key={item.imageUrl} url={item.imageUrl} /></CardContent>
+            <CardHeader>
+              <CardTitle><h2 className="break-words">{item.name}</h2></CardTitle>
+              <CardAction>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-lg"
+                  aria-label={favorite ? 'Remove from favorites' : 'Add to favorites'}
+                  aria-pressed={favorite}
+                  className={cn(
+                    'min-h-11 min-w-11 rounded-full border border-border/70',
+                    favorite
+                      ? 'bg-secondary text-secondary-foreground hover:bg-secondary hover:text-secondary-foreground'
+                      : 'text-muted-foreground hover:bg-secondary hover:text-secondary-foreground',
+                  )}
+                  onClick={event => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    toggleFavorite(item.id)
+                  }}
+                >
+                  <Heart className={cn('size-5', favorite && 'fill-current')} aria-hidden="true" />
+                </Button>
+              </CardAction>
+            </CardHeader>
+            {item.description && <CardContent><p className="whitespace-pre-line break-words leading-relaxed text-muted-foreground">{item.description}</p></CardContent>}
+            <CardFooter className="mt-auto"><p className="font-semibold text-secondary-foreground">{price.format(item.priceMinor)}</p></CardFooter>
+          </Card>
+        </li>
+      })}</ul>}
   </Shell>
 }
 

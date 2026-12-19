@@ -13,7 +13,7 @@ Create a pnpm workspace with Vite + React + TypeScript in apps/web and Hono + Ty
 Verification: launch both processes, load the web app, and prove a proxied API request reaches Hono. Run the actual build/typecheck commands. Shell screens are only this milestone's result, not a completed app.
 
 ### Current implementation and local commands
-Implemented: foundation, SQLite-backed username/password authentication, session-protected manager CRUD, responsive admin list/forms/deletion confirmation, public menu rendering, local-image serving, and a rerunnable 30-item seed. shadcn uses the `radix-nova` preset and Radix primitives. Deployment remains unconfigured.
+Implemented: foundation, SQLite-backed username/password authentication, session-protected manager CRUD, responsive admin list/forms/deletion confirmation, public menu rendering, browser-local menu favorites, local-image serving, and a rerunnable 30-item seed. shadcn uses the `radix-nova` preset and Radix primitives. Deployment remains unconfigured.
 
 Requires Node.js 22.13+ and pnpm 12.21.0. Node 22 emits an experimental SQLite warning.
 
@@ -49,6 +49,7 @@ Seed rows use deterministic UUIDs and `ON CONFLICT DO NOTHING` within a transact
 - Real API smoke: anonymous access 401, invalid credentials 401, public signup denied, valid manager access 200, sign-out 200, revoked/expired session access 401, untrusted Origin 403.
 - Browser smoke: anonymous panel redirect, wrong-password feedback, username sign-in, authenticated panel after reload, authenticated login redirect, and sign-out back to login.
 - Public menu: 30 actual API items, whole-kyat formatting, loaded local images, no horizontal overflow at 390px width. Simulated fetch failure recovers through retry; simulated empty response and blocked image requests display their respective states.
+- Menu favorites: storage helper checks covered malformed JSON, non-array and mixed-type arrays, blocked `getItem`/`setItem`, and stale-ID pruning. Browser checks covered 30 heart toggles with exact labels and `aria-pressed`, immediate in-place updates, reload restoration from `emenu:favorites:v1`, keyboard Enter activation, and a simulated `setItem` failure that kept the selection in-session and showed the notice. Layout stayed within 390px (2 columns) and 1280px (3 columns) viewports.
 - Isolated temporary SQLite seed smoke: first run inserted 30, second inserted zero, edited price preserved. Temporary verification database removed.
 - Node 22's SQLite experimental warning is expected and is not suppressed.
 - Admin API: 35 live behavior checks covered CRUD, validation, JSON/content-type/body-size errors, missing IDs, PATCH omission/null semantics, public visibility, and revoked-session denial. Expired sessions were separately denied for all three mutation methods.
