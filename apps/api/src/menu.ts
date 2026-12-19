@@ -165,6 +165,21 @@ menuRoutes.get('/menu-items', (c) => {
   return c.json({ items })
 })
 
+menuRoutes.get('/menu-items/:id', requireItemId, (c) => {
+  const item = database.prepare(`
+    SELECT id, name, description, price_minor AS priceMinor,
+      image_url AS imageUrl, created_at AS createdAt, updated_at AS updatedAt
+    FROM menu_items
+    WHERE id = ?
+  `).get(c.req.param('id').toLowerCase())
+
+  c.header('Cache-Control', 'no-store')
+  if (!item) {
+    return c.json({ error: { code: 'NOT_FOUND', message: 'Menu item not found.' } }, 404)
+  }
+  return c.json({ item })
+})
+
 menuRoutes.post('/menu-items', requireManager, requireJson, limitWriteBody, async (c) => {
   let input: unknown
   try {

@@ -20,7 +20,7 @@ Public item representation:
 `priceMinor` is an integer whole-kyat amount for this app: `1200` displays as MMK 1,200, not MMK 12. Nullable fields are returned as `null`. Timestamps use UTC ISO 8601 strings.
 
 ## Endpoints
-Implemented: public menu GET, manager-session-protected POST/PATCH/DELETE, manager session endpoint, Better Auth endpoints, and public local-image reads.
+Implemented: public menu GET (list and single item), manager-session-protected POST/PATCH/DELETE, manager session endpoint, Better Auth endpoints, and public local-image reads.
 
 `GET /api/manager` requires a live Better Auth session and returns 200 `{ "user": { "id": "...", "username": "...", "name": "..." } }`; anonymous, revoked, and expired sessions return 401. Responses are not cached.
 
@@ -31,11 +31,12 @@ Local images: `GET` and `HEAD /api/images/:filename` serve raster images from `a
 | Method | Path | Access | Success |
 | --- | --- | --- | --- |
 | GET | `/api/menu-items` | Public | 200 `{ "items": [...] }` |
+| GET | `/api/menu-items/:id` | Public | 200 `{ "item": ... }`; invalid UUID 400 `VALIDATION_ERROR`; missing item 404 `NOT_FOUND` |
 | POST | `/api/menu-items` | Manager session | 201 `{ "item": ... }` |
 | PATCH | `/api/menu-items/:id` | Manager session | 200 `{ "item": ... }` |
 | DELETE | `/api/menu-items/:id` | Manager session | 204, no body |
 
-Panel and public menu use the same read endpoint. No detail endpoint is needed; editing starts from the fetched list. GET returns creation-time ascending, then ID ascending. Return an empty array when no items exist. Use `Cache-Control: no-store` initially so reload reflects committed edits.
+Panel and public menu use the list endpoint; editing starts from the fetched list. The customer item details page reads one item from `GET /api/menu-items/:id`, which is public, validates the UUID like the write routes, and returns `Cache-Control: no-store` so manager edits appear on the next load. GET returns creation-time ascending, then ID ascending. Return an empty array when no items exist. Use `Cache-Control: no-store` initially so reload reflects committed edits.
 
 ## Write contract
 POST requires `name` and `priceMinor`; omitted `description` and `imageUrl` default to null. PATCH accepts any nonempty subset of `name`, `description`, `priceMinor`, and `imageUrl`; omitted fields retain their values. Explicit null clears only description or image URL.
