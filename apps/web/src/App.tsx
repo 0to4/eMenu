@@ -13,6 +13,7 @@ import { pruneFavorites, readFavorites, writeFavorites } from '@/lib/favorites'
 import { filterMenuItems, normalizeQuery } from '@/lib/search'
 import { cn } from '@/lib/utils'
 import { AdminMenu, type MenuItem } from '@/components/AdminMenu'
+import { DietaryBadges } from '@/components/DietaryBadges'
 
 type Manager = { id: string; username: string; name: string }
 type ManagerState = { status: 'loading' } | { status: 'error' } | { status: 'anonymous' } | { status: 'ready'; user: Manager }
@@ -191,6 +192,7 @@ function PublicMenu() {
                 </Button>
               </CardAction>
             </CardHeader>
+            <DietaryBadges item={item} className="px-(--card-spacing)" />
             {item.description && <CardContent><p className="whitespace-pre-line break-words leading-relaxed text-muted-foreground">{item.description}</p></CardContent>}
             <CardFooter className="mt-auto"><p className="font-semibold text-secondary-foreground">{price.format(item.priceMinor)}</p></CardFooter>
           </Card>
@@ -238,6 +240,7 @@ function MenuItemDetails() {
         <div className="overflow-hidden rounded-xl border"><MenuImage key={item.imageUrl} url={item.imageUrl} /></div>
         <div className="flex min-w-0 flex-col gap-5">
           <p className="text-2xl font-semibold text-secondary-foreground">{price.format(item.priceMinor)}</p>
+          <DietaryBadges item={item} />
           {item.description && <p className="whitespace-pre-line break-words text-lg leading-relaxed text-muted-foreground">{item.description}</p>}
         </div>
       </article>

@@ -5,10 +5,13 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
+import { Checkbox } from '@/components/ui/checkbox'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
+import { DietaryBadges, spiceLabels, type Dietary } from '@/components/DietaryBadges'
 
 export type MenuItem = {
   id: string
@@ -18,7 +21,7 @@ export type MenuItem = {
   imageUrl: string | null
   createdAt: string
   updatedAt: string
-}
+} & Dietary
 
 type Draft = { name: string; description: string; priceMinor: string; imageUrl: string }
 type FieldName = keyof Draft
@@ -108,6 +111,10 @@ function ItemEditor({ item, online, session, onSaved, onClose, restoreFocus }: {
   restoreFocus: () => void
 }) {
   const [draft, setDraft] = useState<Draft>({ name: item?.name ?? '', description: item?.description ?? '', priceMinor: item ? String(item.priceMinor) : '', imageUrl: item?.imageUrl ?? '' })
+  const [diet, setDiet] = useState<Dietary>({
+    isHalal: item?.isHalal ?? false, isVegetarian: item?.isVegetarian ?? false,
+    isVegan: item?.isVegan ?? false, spiceLevel: item?.spiceLevel ?? 0,
+  })
   const [errors, setErrors] = useState<FieldErrors>({})
   const [checked, setChecked] = useState<Partial<Record<FieldName, boolean>>>({})
   const [error, setError] = useState<string | null>(null)
@@ -156,7 +163,7 @@ function ItemEditor({ item, online, session, onSaved, onClose, restoreFocus }: {
     try {
       const response = await requireSuccess(await fetch(item ? `/api/menu-items/${encodeURIComponent(item.id)}` : '/api/menu-items', {
         method: item ? 'PATCH' : 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: draft.name.trim(), description: draft.description.trim() || null, priceMinor: Number(draft.priceMinor.trim()), imageUrl: draft.imageUrl.trim() || null }),
+        body: JSON.stringify({ name: draft.name.trim(), description: draft.description.trim() || null, priceMinor: Number(draft.priceMinor.trim()), imageUrl: draft.imageUrl.trim() || null, ...diet }),
       }))
       const data: { item: MenuItem } = await response.json()
       onSaved(data.item)
@@ -215,6 +222,43 @@ function ItemEditor({ item, online, session, onSaved, onClose, restoreFocus }: {
             <Input {...control('imageUrl')} autoComplete="off" autoCapitalize="none" spellCheck={false} className="min-h-11" />
             <FieldDescription id="item-imageUrl-hint">A local path such as /api/images/images.jpeg or an absolute HTTPS URL. Leave blank to remove the image.</FieldDescription>{feedback('imageUrl')}
           </Field>
+          <FieldSet>
+            <FieldLegend variant="label">Dietary information (optional)</FieldLegend>
+            <FieldDescription>Customers rely on these labels. Mark only what you are sure of; unmarked labels are not shown.</FieldDescription>
+            <FieldGroup className="gap-3">
+              <Field orientation="horizontal">
+                <Checkbox id="item-isHalal" checked={diet.isHalal} disabled={pending} aria-describedby="item-isHalal-hint"
+                  onCheckedChange={value => setDiet(current => ({ ...current, isHalal: value === true }))} />
+                <div className="flex flex-col gap-1">
+                  <FieldLabel htmlFor="item-isHalal">Halal</FieldLabel>
+                  <FieldDescription id="item-isHalal-hint">Only if the ingredients and preparation are halal.</FieldDescription>
+                </div>
+              </Field>
+              <Field orientation="horizontal">
+                <Checkbox id="item-isVegetarian" checked={diet.isVegetarian} disabled={pending}
+                  onCheckedChange={value => setDiet(current => ({ ...current, isVegetarian: value === true, isVegan: value === true && current.isVegan }))} />
+                <FieldLabel htmlFor="item-isVegetarian">Vegetarian</FieldLabel>
+              </Field>
+              <Field orientation="horizontal">
+                <Checkbox id="item-isVegan" checked={diet.isVegan} disabled={pending} aria-describedby="item-isVegan-hint"
+                  onCheckedChange={value => setDiet(current => ({ ...current, isVegan: value === true, isVegetarian: value === true || current.isVegetarian }))} />
+                <div className="flex flex-col gap-1">
+                  <FieldLabel htmlFor="item-isVegan">Vegan</FieldLabel>
+                  <FieldDescription id="item-isVegan-hint">No meat, fish, egg, dairy or fish sauce. Also marks the item vegetarian.</FieldDescription>
+                </div>
+              </Field>
+            </FieldGroup>
+          </FieldSet>
+          <FieldSet>
+            <FieldLegend variant="label">Spice level</FieldLegend>
+            <RadioGroup value={String(diet.spiceLevel)} disabled={pending} className="grid-cols-2 sm:grid-cols-4"
+              onValueChange={value => setDiet(current => ({ ...current, spiceLevel: Number(value) }))}>
+              {spiceLabels.map((label, level) => <Field key={label} orientation="horizontal">
+                <RadioGroupItem id={`item-spice-${level}`} value={String(level)} />
+                <FieldLabel htmlFor={`item-spice-${level}`} className="font-normal">{label}</FieldLabel>
+              </Field>)}
+            </RadioGroup>
+          </FieldSet>
         </FieldGroup>
         {error && <Alert variant="destructive"><AlertCircle /><AlertTitle>Could not save item</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
         <span role="status" className="sr-only">{pending ? 'Saving item…' : ''}</span>
@@ -313,7 +357,7 @@ export function AdminMenu(session: SessionProps) {
       : <ul className="divide-y rounded-xl border">{items.map(item => <li key={item.id} className="flex min-w-0 flex-col gap-4 p-4 sm:flex-row sm:items-start sm:p-5">
         <div className="flex min-w-0 flex-1 items-start gap-4">
           <Thumbnail key={item.imageUrl} url={item.imageUrl} />
-          <div className="flex min-w-0 flex-1 flex-col gap-1"><h3 className="break-words font-semibold">{item.name}</h3><p className="font-medium text-secondary-foreground">{price.format(item.priceMinor)}</p>{item.description && <p className="whitespace-pre-line break-words text-sm leading-relaxed text-muted-foreground">{item.description}</p>}</div>
+          <div className="flex min-w-0 flex-1 flex-col gap-1"><h3 className="break-words font-semibold">{item.name}</h3><p className="font-medium text-secondary-foreground">{price.format(item.priceMinor)}</p><DietaryBadges item={item} />{item.description && <p className="whitespace-pre-line break-words text-sm leading-relaxed text-muted-foreground">{item.description}</p>}</div>
         </div>
         <div className="flex shrink-0 gap-2 sm:ml-auto"><Button variant="outline" className="min-h-11 flex-1 sm:flex-none" aria-label={`Edit ${item.name}`} onClick={event => { actionTrigger.current = event.currentTarget; setEditor({ item }); setNotice(null) }}><Pencil data-icon="inline-start" />Edit</Button><Button variant="outline" className="min-h-11 flex-1 sm:flex-none" aria-label={`Delete ${item.name}`} onClick={event => { actionTrigger.current = event.currentTarget; setDeleting(item); setNotice(null) }}><Trash2 data-icon="inline-start" />Delete</Button></div>
       </li>)}</ul>}
