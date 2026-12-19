@@ -46,6 +46,13 @@
   --radius: 0.625rem;
 }
 
+/* Printing the menu QR: only the handout sheet appears on paper (MenuQrDialog). */
+@media print {
+  body:has(> .qr-print-sheet) > :not(.qr-print-sheet) { display: none !important; }
+  body:has(> .qr-print-sheet) { background: #ffffff; }
+  @page { margin: 15mm; }
+}
+
 @layer base {
   * { @apply border-border; }
   body { @apply m-0 bg-background font-sans text-foreground; }

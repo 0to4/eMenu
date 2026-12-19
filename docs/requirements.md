@@ -30,7 +30,7 @@ These make the initial build concrete; they are not additional user requirements
 - Successful writes are visible on the next public fetch/reload. No live synchronization requirement.
 
 ## Out of scope
-Ordering, carts, payments, reservations, QR generation, uploads, customer authentication, public manager signup, password-reset UI, staff administration, multiple restaurants, analytics, admin or server-side search, fuzzy matching, search history, categories, filters, a separate favorites page, dark mode, and localization. Do not implement them without a new request.
+Ordering, carts, payments, reservations, table-specific QR codes, scan analytics, uploads, customer authentication, public manager signup, password-reset UI, staff administration, multiple restaurants, analytics, admin or server-side search, fuzzy matching, search history, categories, filters, a separate favorites page, dark mode, and localization. Do not implement them without a new request.
 
 ## Acceptance criteria
 | ID | Observable behavior |
@@ -48,6 +48,7 @@ Ordering, carts, payments, reservations, QR generation, uploads, customer authen
 | DETAIL-2 | A deleted or nonexistent item shows a not-found state with a way back; invalid IDs are rejected by the API with 400 and no internal details. Network failures offer retry; missing or broken images keep the text and price visible. The card link has an accessible name, visible keyboard focus, and works on mobile. |
 | DIET-1 | A manager marks an item halal, vegetarian, vegan, and sets a spice level; values persist and appear as badges on the public card after reload. Unmarked attributes show nothing. Vegan without vegetarian, non-boolean flags, and spice levels outside integers 0–3 are rejected with 400 and leave the item unchanged. |
 | DIET-2 | Migration keeps all existing item data and starts existing items unmarked, except unrenamed sample rows, which receive their sample values once. Rerunning migrations or the seed changes nothing. Badges have text labels, not colour or icons alone, and cause no horizontal overflow at 320px. |
+| QR-1 | A signed-in manager opens “Show menu QR” and closes it by mouse or keyboard, with focus returning to the trigger. The code is generated locally and encodes exactly the displayed URL: `/` on `VITE_PUBLIC_MENU_URL`. Production builds refuse a missing, non-HTTPS, or localhost address with an error and no code. The printed handout contains only the Menu heading, the code, and the URL. The dialog fits a 390px screen. |
 | FAV-1 | Every customer menu card has a heart toggle labeled “Add to favorites” or “Remove from favorites” that reports `aria-pressed`, updates immediately, and does not navigate away. |
 | FAV-2 | Favorites are restored after reload from `emenu:favorites:v1`; malformed data and storage failures do not crash the app, failures keep the current session's picks with a helpful message, and unavailable item IDs are discarded. |
 | SEARCH-1 | An anonymous customer finds items by partial name or description. Matching is a case-insensitive literal substring (not HTML or a regular expression) and ignores surrounding whitespace; items without a description still match by name. An empty or whitespace-only query shows every item in its original order. Typing does not send API requests. |

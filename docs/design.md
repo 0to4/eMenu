@@ -29,7 +29,8 @@ Define colors centrally using shadcn semantic CSS variables and Tailwind theme t
 - Successful sign-in opens `/panel`; an already authenticated visitor need not sign in again.
 
 ### Manager panel `/panel`
-- Heading, public menu link, sign-out, and “Add item” action.
+- Heading, public menu link, “Show menu QR”, sign-out, and “Add item” action.
+- “Show menu QR” opens a Dialog titled “Menu QR code” with a black-on-white QR (4-module quiet zone), the encoded URL as text, Close, and “Print QR code”. The code is generated in the browser. A local or unset address shows a warning (development) or an error with no code and Print disabled (production). Printing shows only a handout: “Menu” heading, a 90 mm code, and the URL; no navigation, dialog controls, or manager details. No “printed” confirmation, because the page cannot know whether printing happened.
 - Responsive item list with name, price, edit, and delete controls. Prefer readable cards on narrow screens over horizontal overflow.
 - Create/edit form: name, optional description, price in whole MMK, optional image URL, a “Dietary information” fieldset (Halal with “only if the ingredients and preparation are halal”, Vegetarian, Vegan; checking Vegan checks Vegetarian, unchecking Vegetarian unchecks Vegan), and a Spice level radio group (Not spicy, Mild, Medium, Hot). The admin list shows the same badges as the public card. Accept a local `/api/images/...` raster path or an external HTTPS URL, with a local example in helper text. Price accepts only whole-kyat integer text from 0 to 2,147,483,647; do not round or truncate decimals. Labels stay above fields. Validate on blur and submit, then revalidate an errored field as it is corrected.
 - Use a consistent shadcn Dialog or Sheet form with an accessible title. Preserve entered values after failed saves.
