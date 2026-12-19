@@ -10,7 +10,7 @@ Build a restaurant digital menu. Menu Managers create, read, update, and delete 
 4. [Design](docs/design.md) — visual direction and UI states.
 5. [Development plan](docs/development.md) — ordered implementation and verification.
 
-Implemented: workspace, health endpoint, development proxy, light theme, SQLite-backed Better Auth, operator manager provisioning, authenticated menu admin CRUD, public menu reads with client-side search and browser-local favorites, a rerunnable 30-item seed, and public local-image serving. Seeded images use same-origin `/api/images/...` paths from `apps/api/images`; external HTTPS URLs remain supported. Deployment is not configured.
+Implemented: workspace, health endpoint, development proxy, light theme, SQLite-backed Better Auth, operator manager provisioning, authenticated menu admin CRUD, public menu reads with client-side search and browser-local favorites, item details pages, a rerunnable 30-item seed, and public local-image serving. Seeded images use same-origin `/api/images/...` paths from `apps/api/images`; external HTTPS URLs remain supported. Deployment is not configured.
 
 ## Working agreement
 - Implement only the task requested by the human. Do not automatically start the next milestone.
