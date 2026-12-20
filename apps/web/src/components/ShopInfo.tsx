@@ -45,7 +45,7 @@ function ShopInfoReadOnly({ shop }: { shop: ManagedShop }) {
   return <section className="flex min-w-0 flex-col gap-5" aria-labelledby="shop-info-heading">
     <h2 id="shop-info-heading" className="text-2xl font-semibold tracking-tight">Shop info</h2>
     <Alert><Lock /><AlertTitle>Only owners can change shop info</AlertTitle><AlertDescription>As a manager you can manage this shop’s menu. Ask an owner to update these details.</AlertDescription></Alert>
-    <dl className="grid max-w-2xl gap-x-6 gap-y-3 rounded-xl border p-4 sm:grid-cols-[auto_1fr] sm:p-5">
+    <dl className="grid max-w-2xl gap-x-6 gap-y-3 rounded-2xl bg-card p-4 sm:grid-cols-[auto_1fr] sm:p-5">
       {rows.map(([label, value]) => <div key={label} className="contents">
         <dt className="text-sm font-medium text-muted-foreground">{label}</dt>
         <dd className="break-words">{value || <span className="text-muted-foreground">Not set</span>}</dd>

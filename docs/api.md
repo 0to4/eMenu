@@ -58,7 +58,7 @@ Local images: `GET` and `HEAD /api/images/:filename` serve raster images from `a
 | Method | Path | Access | Success |
 | --- | --- | --- | --- |
 | POST | `/api/signup` | Public, same-origin, rate-limited | 201 `{ "user": { "id", "username", "name" } }` plus a session cookie |
-| GET | `/api/shops` | Public | 200 `{ "shops": [public shop, ...] }`, by name |
+| GET | `/api/shops` | Public | 200 `{ "shops": [public shop + `itemCount`, ...] }`, by name |
 | GET | `/api/shops/:slug` | Public | 200 `{ "shop": public shop }` |
 | GET | `/api/shops/:slug/menu-items` | Public | 200 `{ "items": [...] }` |
 | GET | `/api/shops/:slug/menu-items/:id` | Public | 200 `{ "item": ... }` |

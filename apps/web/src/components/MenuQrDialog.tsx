@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import QRCode from 'qrcode'
 import { AlertCircle, Printer, QrCode } from 'lucide-react'
@@ -35,7 +35,12 @@ function QrImage({ code, url, className }: { code: { size: number; path: string 
   </svg>
 }
 
-export function MenuQrDialog({ shopSlug, shopName }: { shopSlug: string; shopName: string }) {
+export function MenuQrDialog({ shopSlug, shopName, trigger }: {
+  shopSlug: string
+  shopName: string
+  /** Custom opener, e.g. a sidebar item. Defaults to an outline button. */
+  trigger?: ReactElement
+}) {
   const [open, setOpen] = useState(false)
   const [attempt, setAttempt] = useState(0)
   // The site address is checked once; the code then points at this shop's own menu, /s/<slug>.
@@ -49,7 +54,7 @@ export function MenuQrDialog({ shopSlug, shopName }: { shopSlug: string; shopNam
 
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild>
-      <Button variant="outline" size="lg"><QrCode data-icon="inline-start" />Show menu QR</Button>
+      {trigger ?? <Button variant="outline" size="lg"><QrCode data-icon="inline-start" />Show menu QR</Button>}
     </DialogTrigger>
     <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md motion-reduce:animate-none">
       <DialogHeader>

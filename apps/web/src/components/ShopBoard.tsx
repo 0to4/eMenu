@@ -143,7 +143,7 @@ export function ShopBoard({ shops, error, retry, createOpen, setCreateOpen, onCr
 }) {
   const plusCard = <li className="min-w-0">
     <button type="button" onClick={() => setCreateOpen(true)}
-      className="flex h-full min-h-48 w-full flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-border p-6 text-muted-foreground transition-colors hover:border-primary hover:bg-accent hover:text-primary focus-visible:border-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 motion-reduce:transition-none">
+      className="flex h-full min-h-48 w-full flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed border-border bg-card/50 p-6 text-muted-foreground transition-colors hover:border-primary hover:bg-accent hover:text-primary focus-visible:border-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 motion-reduce:transition-none">
       <span className="flex size-12 items-center justify-center rounded-full border-2 border-current"><Plus className="size-6" aria-hidden="true" /></span>
       <span className="font-medium">New shop</span>
       <span className="text-sm">Add another restaurant or branch</span>
@@ -165,9 +165,9 @@ export function ShopBoard({ shops, error, retry, createOpen, setCreateOpen, onCr
         {shops.map(shop => {
           const place = shopPlace(shop)
           return <li key={shop.id} className="min-w-0">
-            <Card className="h-full">
+            <Card className="h-full transition-colors hover:bg-card-hover motion-reduce:transition-none">
               <CardHeader>
-                <CardTitle className="flex items-start gap-2"><Store className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" /><h3 className="min-w-0 break-words">{shop.name}</h3></CardTitle>
+                <CardTitle className="flex items-start gap-2"><span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-background text-primary" aria-hidden="true"><Store className="size-5" /></span><h3 className="min-w-0 break-words">{shop.name}</h3></CardTitle>
                 <CardDescription className="flex flex-wrap items-center gap-2"><span className="break-all">/s/{shop.slug}</span><RoleBadge role={shop.role} /></CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-1 text-sm text-muted-foreground">
@@ -176,7 +176,7 @@ export function ShopBoard({ shops, error, retry, createOpen, setCreateOpen, onCr
               </CardContent>
               <CardFooter className="mt-auto flex flex-wrap gap-2">
                 <Button asChild className="min-h-11 flex-1"><Link to={`/panel/shops/${shop.id}`} aria-label={`Manage ${shop.name}`}>Manage menu</Link></Button>
-                <Button asChild variant="outline" className="min-h-11"><Link to={`/s/${shop.slug}`} aria-label={`View ${shop.name} public menu`}><ExternalLink data-icon="inline-start" />View</Link></Button>
+                <Button asChild variant="outline" className="min-h-11 bg-background"><Link to={`/s/${shop.slug}`} aria-label={`View ${shop.name} public menu`}><ExternalLink data-icon="inline-start" />View</Link></Button>
               </CardFooter>
             </Card>
           </li>

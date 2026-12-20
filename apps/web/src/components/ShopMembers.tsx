@@ -20,7 +20,7 @@ async function readError(response: Response): Promise<{ message: string; field?:
 export function RoleBadge({ role }: { role: ShopRole }) {
   return <span className={role === 'OWNER'
     ? 'inline-flex items-center gap-1 rounded-full border border-secondary-foreground/30 bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground'
-    : 'inline-flex items-center gap-1 rounded-full border bg-muted px-2 py-0.5 text-xs font-medium text-foreground'}>
+    : 'inline-flex items-center gap-1 rounded-full border bg-background px-2 py-0.5 text-xs font-medium text-foreground'}>
     {role === 'OWNER' ? <Crown className="size-3.5" aria-hidden="true" /> : <UserRound className="size-3.5" aria-hidden="true" />}
     {roleLabels[role]}
   </span>
@@ -105,11 +105,11 @@ export function ShopMembers({ shop, currentUserId, onLeft, onOwnRoleChanged }: {
     </div>
       : members === null ? <div aria-busy="true" aria-label="Loading members"><p className="sr-only" role="status">Loading members…</p>
         <div className="flex flex-col gap-3" aria-hidden="true">{[0, 1].map(key => <Skeleton key={key} className="h-20 motion-reduce:animate-none" />)}</div></div>
-      : <ul className="divide-y rounded-xl border">{members.map(member => {
+      : <ul className="flex flex-col gap-2">{members.map(member => {
         const isSelf = member.userId === currentUserId
         const lastOwner = member.role === 'OWNER' && ownerCount === 1
         const busy = busyUser === member.userId
-        return <li key={member.userId} className="flex min-w-0 flex-col gap-3 p-4 sm:flex-row sm:items-center sm:p-5">
+        return <li key={member.userId} className="flex min-w-0 flex-col gap-3 rounded-2xl bg-card p-4 sm:flex-row sm:items-center sm:p-5">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <p className="flex flex-wrap items-center gap-2 font-semibold"><span className="break-words">{member.name}</span>{isSelf && <span className="text-sm font-normal text-muted-foreground">(you)</span>}<RoleBadge role={member.role} /></p>
             <p className="break-all text-sm text-muted-foreground">@{member.username}</p>
@@ -179,7 +179,7 @@ function AddMember({ url, onAdded }: { url: string; onAdded: (member: Member) =>
     finally { setPending(false) }
   }
 
-  return <form onSubmit={submit} noValidate className="flex flex-col gap-4 rounded-xl border p-4 sm:p-5" aria-busy={pending} aria-labelledby="add-member-heading">
+  return <form onSubmit={submit} noValidate className="flex flex-col gap-4 rounded-2xl bg-card p-4 sm:p-5" aria-busy={pending} aria-labelledby="add-member-heading">
     <h3 id="add-member-heading" className="flex items-center gap-2 font-semibold"><UserPlus className="size-4" aria-hidden="true" />Add a member</h3>
     <Field data-invalid={!!fieldError}>
       <FieldLabel htmlFor="member-username">Username</FieldLabel>

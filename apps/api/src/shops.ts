@@ -96,7 +96,10 @@ shopRoutes.onError((_error, c) => c.json({
 
 shopRoutes.get('/shops', (c) => {
   c.header('Cache-Control', 'no-store')
-  const shops = database.prepare(`SELECT ${publicColumns} FROM shop ORDER BY name COLLATE NOCASE ASC, slug ASC`).all()
+  // The directory also shows how many items each menu has.
+  const shops = database.prepare(`SELECT ${publicColumns},
+      (SELECT count(*) FROM menu_items WHERE menu_items.shop_id = shop.id) AS itemCount
+    FROM shop ORDER BY name COLLATE NOCASE ASC, slug ASC`).all()
   return c.json({ shops })
 })
 

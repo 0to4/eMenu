@@ -97,7 +97,7 @@ function SessionNotice({ checkSession }: Pick<SessionProps, 'checkSession'>) {
 
 function Thumbnail({ url }: { url: string | null }) {
   const [failed, setFailed] = useState(false)
-  return <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted sm:size-24">
+  return <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-card-inset sm:size-24">
     {url && !failed ? <img src={url} alt="" loading="lazy" className="size-full object-cover" onError={() => setFailed(true)} />
       : <span className="flex flex-col items-center gap-1 text-muted-foreground"><ImageOff className="size-5" aria-hidden="true" /><span className="text-xs">No image</span></span>}
   </div>
@@ -355,8 +355,8 @@ export function AdminMenu({ shopId, ...session }: SessionProps & { shopId: strin
     {notice && <Alert role="status"><CheckCircle2 /><AlertTitle className="break-words">{notice}</AlertTitle></Alert>}
     {loadError ? <div className="flex flex-col items-start gap-3"><Alert variant="destructive"><AlertCircle /><AlertTitle>Could not load menu items</AlertTitle><AlertDescription>Check your connection, then try again.</AlertDescription></Alert><Button variant="outline" className="min-h-11" onClick={() => setAttempt(current => current + 1)}>Try again</Button></div>
       : items === null ? <div aria-busy="true" aria-label="Loading menu items"><p className="sr-only" role="status">Loading menu items…</p><div className="flex flex-col gap-3" aria-hidden="true">{[0, 1, 2].map(key => <Skeleton key={key} className="h-32 motion-reduce:animate-none" />)}</div></div>
-      : items.length === 0 ? <Empty className="border"><EmptyHeader><EmptyTitle>No menu items yet</EmptyTitle><EmptyDescription>Add your first item to make it visible on the public menu.</EmptyDescription></EmptyHeader><EmptyContent><Button className="min-h-11" onClick={event => add(event.currentTarget)}><Plus data-icon="inline-start" />Add item</Button></EmptyContent></Empty>
-      : <ul className="divide-y rounded-xl border">{items.map(item => <li key={item.id} className="flex min-w-0 flex-col gap-4 p-4 sm:flex-row sm:items-start sm:p-5">
+      : items.length === 0 ? <Empty className="bg-card"><EmptyHeader><EmptyTitle>No menu items yet</EmptyTitle><EmptyDescription>Add your first item to make it visible on the public menu.</EmptyDescription></EmptyHeader><EmptyContent><Button className="min-h-11" onClick={event => add(event.currentTarget)}><Plus data-icon="inline-start" />Add item</Button></EmptyContent></Empty>
+      : <ul className="flex flex-col gap-2">{items.map(item => <li key={item.id} className="flex min-w-0 flex-col gap-4 rounded-2xl bg-card p-4 sm:flex-row sm:items-start sm:p-5">
         <div className="flex min-w-0 flex-1 items-start gap-4">
           <Thumbnail key={item.imageUrl} url={item.imageUrl} />
           <div className="flex min-w-0 flex-1 flex-col gap-1"><h3 className="break-words font-semibold">{item.name}</h3><p className="font-medium text-secondary-foreground">{price.format(item.priceMinor)}</p><DietaryBadges item={item} />{item.description && <p className="whitespace-pre-line break-words text-sm leading-relaxed text-muted-foreground">{item.description}</p>}</div>
