@@ -117,7 +117,7 @@ Every `/api/manager/shops/:shopId/*` request is checked in this order: live sess
 - A `MANAGER` gets 403 `FORBIDDEN`; a non-member 404.
 
 ### Photo upload (POST `/api/manager/shops/:shopId/images`, `menu.write`)
-- Body: the raw file bytes; `Content-Type` must be `image/jpeg`, `image/png`, `image/webp`, `image/gif`, or `image/avif` (anything else, including SVG, is 415). At most 5 MB (413). Empty body or bytes that do not match the declared type (magic-number check) → 400.
+- Body: the raw file bytes; `Content-Type` must be `image/jpeg`, `image/png`, `image/webp`, `image/gif`, or `image/avif` (anything else, including SVG, is 415). At most 4 MB (413; Vercel itself refuses bodies over 4.5 MB). Empty body or bytes that do not match the declared type (magic-number check) → 400.
 - Stored in Neon Object Storage bucket `menu` (`public_read`) under a new key `shops/<shopId>/<uuid>.<ext>`, with `Cache-Control: public, max-age=31536000, immutable`. Response 201 `{ "url": "https://<branch>.storage.<region>.aws.neon.tech/menu/shops/<shopId>/<uuid>.png", "contentType": "image/png", "size": 123 }`. Save it on an item with PATCH `imageUrl`.
 - Anyone can GET the object by URL; only the API can write (anonymous `PUT` to the bucket is refused). Non-members get 404, anonymous callers 401.
 
@@ -165,7 +165,7 @@ POST requires `name` and `priceMinor`; omitted `description` and `imageUrl` defa
 | 404 | Unknown slug; shop not found **or the caller is not a member**; item or member not found in that shop; `USER_NOT_FOUND` when adding a member |
 | 409 | `SLUG_TAKEN`; `USERNAME_TAKEN` (signup); `ALREADY_MEMBER`; `LAST_OWNER` (would leave a shop without an owner) |
 | 429 | `TOO_MANY_REQUESTS`: signup rate limit; see `Retry-After` |
-| 413 | Request body exceeds configured limit (32 KiB JSON; 5 MB photo upload) |
+| 413 | Request body exceeds configured limit (32 KiB JSON; 4 MB photo upload) |
 | 415 | Unsupported write content type, or an upload that is not JPEG/PNG/WebP/GIF/AVIF |
 | 500 | Unexpected server failure; generic client message |
 

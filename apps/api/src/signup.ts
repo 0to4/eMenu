@@ -21,8 +21,8 @@ const PASSWORD_MIN = 8
 const PASSWORD_MAX = 128
 
 // Simple fixed-window limiter per client address. In memory, so it resets on restart and is
-// per process. Behind a reverse proxy every request has the proxy's address, so this becomes
-// one shared limit until trusted forwarding is configured at deployment.
+// per process (on Vercel, per function instance, so it is a speed bump, not a hard limit).
+// On Vercel the client address comes from x-real-ip, which Vercel's edge sets; locally from the socket.
 const WINDOW_MS = 15 * 60 * 1000
 const MAX_ATTEMPTS = 10
 const attempts = new Map<string, { count: number; resetAt: number }>()
@@ -80,7 +80,7 @@ signupRoutes.post('/signup', async (c, next) => {
   if (!origin || origin !== new URL(auth.options.baseURL as string).origin) {
     return c.json({ error: { code: 'INVALID_ORIGIN', message: 'Origin not allowed.' } }, 403)
   }
-  const address = getConnInfo(c).remote.address ?? 'unknown'
+  const address = (process.env.VERCEL ? c.req.header('x-real-ip') : getConnInfo(c).remote.address) ?? 'unknown'
   if (tooManyAttempts(address)) {
     c.header('Retry-After', String(Math.ceil(WINDOW_MS / 1000)))
     return c.json({ error: { code: 'TOO_MANY_REQUESTS', message: 'Too many signup attempts. Try again later.' } }, 429)

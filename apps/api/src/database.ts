@@ -1,4 +1,5 @@
 import pg from 'pg'
+import { attachDatabasePool } from '@vercel/functions'
 
 /**
  * Neon Lakebase Postgres through node-postgres. The API is a long-running Node server, so it keeps
@@ -37,6 +38,9 @@ function guard<T extends pg.Pool>(target: T, label: string): T {
 }
 
 export const pool = guard(new Pool({ connectionString: requireUrl('DATABASE_URL'), max: 10, ...poolOptions }), 'pooled')
+// On Vercel (Fluid compute) the instance is reused between requests and suspended when idle;
+// this lets Vercel release idle pool clients first, so connections do not leak. No-op elsewhere.
+if (process.env.VERCEL) attachDatabasePool(pool)
 
 /** A short-lived direct connection pool for migrations and other session-level work. */
 export function createDirectPool() {

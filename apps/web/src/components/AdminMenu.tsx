@@ -104,7 +104,7 @@ function Thumbnail({ url }: { url: string | null }) {
 }
 
 const uploadTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024
 
 /** Uploads a photo through the API into the public Neon bucket `menu` and hands back its public URL. */
 function PhotoUpload({ shopId, disabled, imageUrl, onUploaded }: { shopId: string; disabled: boolean; imageUrl: string; onUploaded: (url: string) => void }) {
@@ -112,7 +112,7 @@ function PhotoUpload({ shopId, disabled, imageUrl, onUploaded }: { shopId: strin
   const [state, setState] = useState<{ status: 'idle' } | { status: 'uploading'; name: string } | { status: 'error'; message: string } | { status: 'done'; name: string }>({ status: 'idle' })
   async function upload(file: File) {
     if (!uploadTypes.includes(file.type)) { setState({ status: 'error', message: 'Choose a JPEG, PNG, WebP, GIF, or AVIF image.' }); return }
-    if (file.size > MAX_UPLOAD_BYTES) { setState({ status: 'error', message: 'This photo is larger than 5 MB. Choose a smaller one.' }); return }
+    if (file.size > MAX_UPLOAD_BYTES) { setState({ status: 'error', message: 'This photo is larger than 4 MB. Choose a smaller one.' }); return }
     setState({ status: 'uploading', name: file.name })
     try {
       const response = await fetch(`/api/manager/shops/${encodeURIComponent(shopId)}/images`, {
@@ -262,7 +262,7 @@ function ItemEditor({ shopId, item, online, session, onSaved, onClose, restoreFo
             <FieldLabel htmlFor="item-imageUrl">Photo (optional)</FieldLabel>
             <PhotoUpload shopId={shopId} disabled={pending} imageUrl={draft.imageUrl.trim()} onUploaded={url => { change('imageUrl', url); check('imageUrl', url) }} />
             <Input {...control('imageUrl')} autoComplete="off" autoCapitalize="none" spellCheck={false} className="min-h-11" aria-label="Image URL" />
-            <FieldDescription id="item-imageUrl-hint">Upload a photo (JPEG, PNG, WebP, GIF or AVIF, up to 5 MB), or paste an HTTPS image URL. Leave blank to remove the image.</FieldDescription>{feedback('imageUrl')}
+            <FieldDescription id="item-imageUrl-hint">Upload a photo (JPEG, PNG, WebP, GIF or AVIF, up to 4 MB), or paste an HTTPS image URL. Leave blank to remove the image.</FieldDescription>{feedback('imageUrl')}
           </Field>
           <FieldSet>
             <FieldLegend variant="label">Dietary information (optional)</FieldLegend>

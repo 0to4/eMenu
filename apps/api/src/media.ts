@@ -21,7 +21,8 @@ function publicUrl(key: string): string {
   return `${endpoint.replace(/\/+$/, '')}/${BUCKET}/${key}`
 }
 
-const MAX_BYTES = 5 * 1024 * 1024
+// Vercel Functions reject request bodies over 4.5 MB, so photos are capped at 4 MB.
+const MAX_BYTES = 4 * 1024 * 1024
 const types = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif',
 } as const
@@ -53,7 +54,7 @@ mediaRoutes.onError((error, c) => {
 // Upload one photo for a shop's menu. Body: the raw image bytes; Content-Type: its image type.
 mediaRoutes.post('/manager/shops/:shopId/images',
   requireManager, requireUuidParam('shopId', 'shop'), requireShopPermission('menu.write'),
-  bodyLimit({ maxSize: MAX_BYTES, onError: (c) => c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Photos can be at most 5 MB.' } }, 413) }),
+  bodyLimit({ maxSize: MAX_BYTES, onError: (c) => c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Photos can be at most 4 MB.' } }, 413) }),
   async (c) => {
     const type = (c.req.header('Content-Type') ?? '').split(';')[0].trim().toLowerCase()
     if (!(type in types)) {

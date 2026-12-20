@@ -13,3 +13,4 @@ dist/
 /ASSESSMENT.md
 /*.pdf
 .neon
+.vercel

@@ -6,7 +6,7 @@
 - Users join shops as members with a role, `OWNER` or `MANAGER` (role-based access control). One user can be in many shops and a shop can have many members. A user sees only shops they are a member of.
 - A Menu Manager creates shops from the Shop Board (name, web-address slug, optional phone, address line, township, region) and switches between their shops with a shop switcher.
 - `OWNER` and `MANAGER` can both create, read, update, and delete menu items. Only `OWNER` can edit shop info (name, phone, address, township, region; the slug never changes). Only `OWNER` can add members (by existing username), change roles, and remove other members. Any member can leave a shop. Every shop keeps at least one `OWNER`.
-- Managers upload item photos (JPEG, PNG, WebP, GIF, AVIF, up to 5 MB); they are stored in Neon Object Storage (public bucket `menu`). External HTTPS image URLs and the bundled sample images also work.
+- Managers upload item photos (JPEG, PNG, WebP, GIF, AVIF, up to 4 MB); they are stored in Neon Object Storage (public bucket `menu`). External HTTPS image URLs and the bundled sample images also work.
 - Customers can read any shop's menu at `/s/:slug`, and find shops in a public directory at `/`.
 - Customers can open a menu item's details page at `/s/:slug/menu/:id` from that shop's menu (issue #2).
 - Menu items carry dietary attributes set by a manager: halal, vegetarian, vegan, and a 0–3 spice level. Customers see them as badges (issue #9). Sample data never marks an item halal.
@@ -71,7 +71,7 @@ Ordering, carts, payments, reservations, table-specific QR codes, scan analytics
 | SEARCH-1 | An anonymous customer finds items by partial name or description. Matching is a case-insensitive literal substring (not HTML or a regular expression) and ignores surrounding whitespace; items without a description still match by name. An empty or whitespace-only query shows every item in its original order. Typing does not send API requests. |
 | SEARCH-2 | The search input has a visible label and works by keyboard. The match count is announced; a query with no matches shows that query and a working Clear search action, distinct from the empty-menu, loading, and fetch-error states. Clearing restores every loaded item in order. No horizontal overflow on mobile. |
 | NEON-1 | The app runs on Neon: `db:migrate` creates Better Auth's and the app's schema on the direct connection and is a no-op when rerun; the seed is rerunnable. Sign-in, signup, sessions, shops, members, items, constraints, and the last-owner trigger work against Neon. A dropped database connection never crashes the API, and the app keeps working after the compute scales to zero. |
-| UPLOAD-1 | A member with `menu.write` uploads a photo from the item form; it is stored in the public `menu` bucket under a new key, the item saves its public URL, and anyone can load it straight from Neon. Wrong types (incl. SVG), non-image bytes, files over 5 MB, non-members, and anonymous callers are refused; anonymous writes to the bucket are refused. |
+| UPLOAD-1 | A member with `menu.write` uploads a photo from the item form; it is stored in the public `menu` bucket under a new key, the item saves its public URL, and anyone can load it straight from Neon. Wrong types (incl. SVG), non-image bytes, files over 4 MB, non-members, and anonymous callers are refused; anonymous writes to the bucket are refused. |
 | UI-1 | Forms and controls work by keyboard, have accessible names, and show pending, success, and error feedback. |
 
 ## Decisions needed at implementation time
