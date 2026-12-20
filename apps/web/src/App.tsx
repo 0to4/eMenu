@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { Field, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { authClient } from '@/lib/auth-client'
@@ -13,6 +13,8 @@ import { favoritesStorageKey, pruneFavorites, readFavorites, writeFavorites } fr
 import { shopPlace, type ManagedShop, type PublicShop } from '@/lib/shops'
 import { ShopBoard } from '@/components/ShopBoard'
 import { ShopSwitcher } from '@/components/ShopSwitcher'
+import { RoleBadge, ShopMembers } from '@/components/ShopMembers'
+import { ShopInfo } from '@/components/ShopInfo'
 import { filterMenuItems, normalizeQuery } from '@/lib/search'
 import { cn } from '@/lib/utils'
 import { AdminMenu, type MenuItem } from '@/components/AdminMenu'
@@ -357,6 +359,7 @@ function Login() {
           <span role="status" className="sr-only">{pending ? 'Signing in…' : ''}</span>
         </FieldGroup>
       </form>}
+    <p className="text-muted-foreground">New to eMenu? <Link to="/panel/signup" className="font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">Create a manager account</Link></p>
     <Button asChild variant="outline" size="lg" className="w-fit"><Link to="/">See all shops</Link></Button>
   </Shell>
 }
@@ -383,11 +386,123 @@ function useManagedShops(enabled: boolean, onUnauthorized: () => void) {
     shops, error,
     retry: () => setAttempt(value => value + 1),
     add: (shop: ManagedShop) => setShops(current => [...(current ?? []), shop]),
+    replace: (shop: ManagedShop) => setShops(current => current?.map(s => s.id === shop.id ? shop : s) ?? null),
   }
 }
 
+type SignupField = 'name' | 'username' | 'password'
+const signupFields: SignupField[] = ['name', 'username', 'password']
+
+function validateSignupField(field: SignupField, values: Record<SignupField, string>): string | undefined {
+  if (field === 'name') {
+    const name = values.name.trim()
+    if (!name) return 'Enter your name.'
+    if (name.length > 80) return 'Use 80 characters or fewer.'
+  }
+  if (field === 'username') {
+    const username = values.username.trim()
+    if (username.length < 3 || username.length > 30 || !/^[a-zA-Z0-9_.@-]+$/.test(username)) return 'Use 3–30 letters, digits, dots, hyphens, underscores, or @.'
+  }
+  if (field === 'password') {
+    if (values.password.length < 8 || values.password.length > 128) return 'Use 8–128 characters.'
+    if (values.password.toLowerCase() === values.username.trim().toLowerCase()) return 'Choose a password that is different from your username.'
+  }
+}
+
+/** Public manager signup. On success the new manager is signed in and lands on the Shop Board. */
+function Signup() {
+  const { state, retry } = useManager()
+  const navigate = useNavigate()
+  const [values, setValues] = useState<Record<SignupField, string>>({ name: '', username: '', password: '' })
+  const [errors, setErrors] = useState<Partial<Record<SignupField, string>>>({})
+  const [error, setError] = useState<string | null>(null)
+  const [pending, setPending] = useState(false)
+  const [showPassword, setShowPassword] = useState(false)
+  const submitting = useRef(false)
+  const form = useRef<HTMLFormElement>(null)
+
+  function change(field: SignupField, value: string) {
+    const next = { ...values, [field]: value }
+    setValues(next)
+    if (errors[field]) setErrors(current => ({ ...current, [field]: validateSignupField(field, next) }))
+  }
+  function focusFirst(found: Partial<Record<SignupField, string>>) {
+    const first = signupFields.find(field => found[field])
+    if (first) form.current?.querySelector<HTMLInputElement>(`[name="${first}"]`)?.focus()
+  }
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (submitting.current) return
+    const found = Object.fromEntries(signupFields.map(field => [field, validateSignupField(field, values)])) as Partial<Record<SignupField, string>>
+    setErrors(found)
+    if (signupFields.some(field => found[field])) { setError('Check the highlighted fields.'); focusFirst(found); return }
+    submitting.current = true
+    setPending(true)
+    setError(null)
+    try {
+      const response = await fetch('/api/signup', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: values.name.trim(), username: values.username.trim(), password: values.password }),
+      })
+      if (response.ok) { navigate('/panel', { replace: true }); return }
+      const body = await response.json().catch(() => null)
+      const fields: Partial<Record<SignupField, string>> = {}
+      for (const field of signupFields) if (typeof body?.error?.fields?.[field] === 'string') fields[field] = body.error.fields[field]
+      setErrors(fields)
+      setError(response.status === 429 ? 'Too many signup attempts from this network. Please try again later.'
+        : Object.keys(fields).length ? 'Check the highlighted fields.'
+        : 'Could not create your account. Please try again.')
+      focusFirst(fields)
+    } catch {
+      setError('Could not connect. Your entries are kept; check your connection and try again.')
+    } finally { submitting.current = false; setPending(false) }
+  }
+
+  if (state.status === 'ready') return <Navigate to="/panel" replace />
+  const field = (name: SignupField, label: string, hint: string, extra: React.ComponentProps<typeof Input>) => <Field data-disabled={pending} data-invalid={!!errors[name]}>
+    <FieldLabel htmlFor={`signup-${name}`}>{label}</FieldLabel>
+    {/* readOnly, not disabled, while pending: a disabled input cannot take focus after a server error. */}
+    <Input id={`signup-${name}`} name={name} value={values[name]} readOnly={pending} className="h-11"
+      aria-invalid={!!errors[name]} aria-describedby={`signup-${name}-hint${errors[name] ? ` signup-${name}-error` : ''}`}
+      onChange={event => change(name, event.target.value)}
+      onBlur={() => setErrors(current => ({ ...current, [name]: validateSignupField(name, values) }))} {...extra} />
+    <FieldDescription id={`signup-${name}-hint`}>{hint}</FieldDescription>
+    {errors[name] && <FieldError id={`signup-${name}-error`}>{errors[name]}</FieldError>}
+  </Field>
+
+  return <Shell title="Create a manager account">
+    {state.status === 'loading' ? <p role="status">Checking your session…</p>
+      : state.status === 'error' ? <Failure title="Could not check your session" retry={retry}>Check your connection and try again.</Failure>
+      : <form ref={form} onSubmit={submit} noValidate className="w-full max-w-sm" aria-busy={pending}>
+        <p className="mb-6 text-muted-foreground">Create an account to add your shops and manage their menus. Customers don’t need an account.</p>
+        <FieldGroup>
+          {field('name', 'Your name', 'Shown in the panel, e.g. Aung Aung.', { autoComplete: 'name', required: true })}
+          {field('username', 'Username', 'You sign in with this. 3–30 letters, digits, dots, hyphens, underscores, or @.', { autoComplete: 'username', autoCapitalize: 'none', spellCheck: false, required: true })}
+          <Field data-disabled={pending} data-invalid={!!errors.password}>
+            <FieldLabel htmlFor="signup-password">Password</FieldLabel>
+            <div className="flex gap-2">
+              <Input id="signup-password" name="password" type={showPassword ? 'text' : 'password'} value={values.password} readOnly={pending} className="h-11 min-w-0 flex-1"
+                autoComplete="new-password" required aria-invalid={!!errors.password}
+                aria-describedby={`signup-password-hint${errors.password ? ' signup-password-error' : ''}`}
+                onChange={event => change('password', event.target.value)}
+                onBlur={() => setErrors(current => ({ ...current, password: validateSignupField('password', values) }))} />
+              <Button type="button" variant="outline" className="h-11 shrink-0" aria-pressed={showPassword} aria-controls="signup-password"
+                onClick={() => setShowPassword(value => !value)}>{showPassword ? 'Hide' : 'Show'}</Button>
+            </div>
+            <FieldDescription id="signup-password-hint">At least 8 characters. Use something you don’t use on other sites.</FieldDescription>
+            {errors.password && <FieldError id="signup-password-error">{errors.password}</FieldError>}
+          </Field>
+          {error && <Alert variant="destructive"><AlertTitle>Could not create account</AlertTitle><AlertDescription>{error}</AlertDescription></Alert>}
+          <Button size="lg" type="submit" disabled={pending}>{pending ? 'Creating account…' : 'Create account'}</Button>
+          <span role="status" className="sr-only">{pending ? 'Creating account…' : ''}</span>
+        </FieldGroup>
+      </form>}
+    <p className="text-muted-foreground">Already have an account? <Link to="/panel/login" className="font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring">Sign in</Link></p>
+  </Shell>
+}
+
 /** /panel is the Shop Board; /panel/shops/:shopId manages one shop's menu. */
-function Panel() {
+function Panel({ view = 'menu' }: { view?: 'menu' | 'info' | 'members' }) {
   const { shopId } = useParams()
   const { state, lastUser, retry, expire } = useManager()
   const navigate = useNavigate()
@@ -429,15 +544,27 @@ function Panel() {
             onCreated={shop => { managed.add(shop); navigate(`/panel/shops/${shop.id}`) }} />
           : managed.error ? <Failure title="Could not load your shops" retry={managed.retry}>Check your connection and try again.</Failure>
           : managed.shops === null ? <p role="status">Loading shop…</p>
-          : !current ? <Empty className="border"><EmptyHeader><EmptyTitle>This shop isn’t in your account.</EmptyTitle><EmptyDescription>It may not exist, or another manager owns it.</EmptyDescription></EmptyHeader>
+          : !current ? <Empty className="border"><EmptyHeader><EmptyTitle>This shop isn’t in your account.</EmptyTitle><EmptyDescription>It may not exist, or you are not a member of it.</EmptyDescription></EmptyHeader>
             <Button asChild size="lg"><Link to="/panel">All shops</Link></Button></Empty>
           : <>
             <div className="flex flex-wrap items-center gap-3">
               <ShopSwitcher shops={managed.shops} current={current} />
+              <RoleBadge role={current.role} />
               <Button asChild variant="outline" size="lg"><Link to={`/s/${current.slug}`}>View public menu</Link></Button>
               <MenuQrDialog shopSlug={current.slug} shopName={current.name} />
             </div>
-            <AdminMenu key={current.id} shopId={current.id} sessionExpired={state.status === 'anonymous'} onSessionExpired={expire} checkSession={retry} />
+            <nav aria-label="Shop sections" className="flex gap-1 border-b">
+              {([['menu', 'Menu', `/panel/shops/${current.id}`], ['info', 'Shop info', `/panel/shops/${current.id}/info`], ['members', 'Members', `/panel/shops/${current.id}/members`]] as const).map(([key, label, to]) =>
+                <Link key={key} to={to} aria-current={view === key ? 'page' : undefined}
+                  className={cn('-mb-px border-b-2 px-4 py-2.5 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring',
+                    view === key ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground')}>{label}</Link>)}
+            </nav>
+            {view === 'info'
+              ? <ShopInfo key={current.id} shop={current} onSaved={managed.replace} />
+              : view === 'members'
+              ? <ShopMembers key={current.id} shop={current} currentUserId={lastUser.id}
+                onLeft={() => { managed.retry(); navigate('/panel', { replace: true }) }} onOwnRoleChanged={managed.retry} />
+              : <AdminMenu key={current.id} shopId={current.id} sessionExpired={state.status === 'anonymous'} onSessionExpired={expire} checkSession={retry} />}
           </>}
       </>}
     {error && <Failure title="Could not sign out">Your session may still be active. Check your connection and try signing out again.</Failure>}
@@ -500,8 +627,11 @@ export function App() {
     <Route path="/s/:slug" element={<PublicMenuPage />} />
     <Route path="/s/:slug/menu/:id" element={<MenuItemDetails />} />
     <Route path="/panel/login" element={<Login />} />
+    <Route path="/panel/signup" element={<Signup />} />
     <Route path="/panel" element={<Panel />} />
     <Route path="/panel/shops/:shopId" element={<Panel />} />
+    <Route path="/panel/shops/:shopId/info" element={<Panel view="info" />} />
+    <Route path="/panel/shops/:shopId/members" element={<Panel view="members" />} />
     <Route path="*" element={<Shell title="Page not found"><p>This page does not exist.</p><Button asChild size="lg" className="w-fit"><Link to="/">See all shops</Link></Button></Shell>} />
   </Routes>
 }

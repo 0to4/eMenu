@@ -7,7 +7,24 @@ export type PublicShop = {
   region: string | null
 }
 
-export type ManagedShop = PublicShop & { id: string; itemCount: number; createdAt: string; updatedAt: string }
+export type ShopRole = 'OWNER' | 'MANAGER'
+export const roleLabels: Record<ShopRole, string> = { OWNER: 'Owner', MANAGER: 'Manager' }
+
+/**
+ * Display-only copy of apps/api/src/permissions.ts, used to hide controls a role cannot use.
+ * The API enforces the real rules; keep the two in sync.
+ */
+const permissions = {
+  'shop.view': ['OWNER', 'MANAGER'],
+  'shop.edit': ['OWNER'],
+  'menu.write': ['OWNER', 'MANAGER'],
+  'members.manage': ['OWNER'],
+} as const satisfies Record<string, readonly ShopRole[]>
+export type Permission = keyof typeof permissions
+export const can = (role: ShopRole, permission: Permission) => (permissions[permission] as readonly ShopRole[]).includes(role)
+
+/** A shop as one member sees it: their role plus the live item count. */
+export type ManagedShop = PublicShop & { id: string; role: ShopRole; itemCount: number; createdAt: string; updatedAt: string }
 
 /** "Golden Bowl!" → "golden-bowl". Non-Latin names (e.g. Burmese) give "", so the manager types one. */
 export function slugify(name: string): string {

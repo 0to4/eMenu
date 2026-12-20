@@ -28,21 +28,40 @@ Define colors centrally using shadcn semantic CSS variables and Tailwind theme t
 - No favorites, edit controls, ordering, or new fields on this page.
 
 ### Sign-in `/panel/login`
-- Username and password with visible labels, appropriate autocomplete, and a sign-in button.
+- Username and password with visible labels, appropriate autocomplete, and a sign-in button. Below the form: “New to eMenu? Create a manager account” linking to `/panel/signup`.
 - Generic invalid-credentials message; no account enumeration.
 - Disable repeated submission while pending and announce errors accessibly.
 - Successful sign-in opens `/panel`; an already authenticated visitor need not sign in again.
 
+### Sign-up `/panel/signup`
+- Page headed “Create a manager account”, with “Create an account to add your shops and manage their menus. Customers don’t need an account.”
+- Fields, labels above: Your name (`autocomplete=name`), Username (`username`, no autocapitalise or spellcheck, hint with the allowed characters), Password (`new-password`) with an outline Show/Hide button (`aria-pressed`, `aria-controls`) and the hint “At least 8 characters. Use something you don’t use on other sites.”
+- Validate on blur and submit, revalidate an errored field while it is corrected, focus the first invalid field. Server field errors (taken username) land on that field with focus. Inputs are read-only, not disabled, while pending so focus can return to them. Keep every entry after a failure.
+- Errors in a destructive Alert “Could not create account”: check fields, too many attempts (429), or no connection. Pending button text “Creating account…” plus a screen-reader status.
+- Success signs in and replaces the history entry with `/panel`. Already signed in → `/panel`. Footer: “Already have an account? Sign in”.
+
 ### Shop Board `/panel`
-- Page headed “Your shops”, then “Signed in as …”, then a “Shop board (N)” section: a grid (1 column, 2 from `sm`, 3 from `lg`) of the manager's own shops, oldest first. Each card: store icon and name, `/s/<slug>`, township/region when set, item count, a primary “Manage menu” button (`/panel/shops/:shopId`) and an outline “View” button (public menu).
+- Page headed “Your shops”, then “Signed in as …”, then a “Shop board (N)” section: a grid (1 column, 2 from `sm`, 3 from `lg`) of the shops the user is a member of, oldest first. Each card: store icon and name, `/s/<slug>` and the user's role badge, township/region when set, item count, a primary “Manage menu” button (`/panel/shops/:shopId`) and an outline “View” button (public menu).
 - The last grid cell is always a **placeholder card**: dashed border, circled plus icon, “New shop”, “Add another restaurant or branch”. It is a real button (keyboard focusable, hover/focus turn it green) that opens the New shop dialog. A manager with no shops sees only this card.
 - New shop dialog (`/panel?new=1`, so the switcher can open it): Shop name, Web address (slug; follows the name until edited, hint shows `/s/<slug>` and that it cannot be changed later), Phone (accepts `09 123 456 789`, sent as E.164), Address, Township, Region or state. Validate on blur and submit; a taken slug puts the server message on the slug field, focuses it, and keeps every entry. Success adds the shop and opens its menu manager.
 - States: skeleton cards; “Could not load your shops” with Try again.
 
 ### Shop menu manager `/panel/shops/:shopId`
-- Page headed with the shop name. Toolbar: **shop switcher**, “View public menu” (`/s/:slug`), “Show menu QR”. “All shops” and “Sign out” sit at the bottom.
-- Shop switcher: an outline button with a store icon, the current shop name (truncated), and an up/down chevron; accessible name “Switch shop. Current shop: <name>”. It opens a shadcn DropdownMenu labeled “Your shops” listing every owned shop (check mark and `aria-current` on the current one), a separator, “All shops”, and “New shop…”. Works by mouse and keyboard (Enter/ArrowDown open, arrows move, Enter selects); fits a 390px screen.
-- A shop ID that is not in the manager's account shows “This shop isn't in your account.” with “All shops”, and no item controls.
+- Page headed with the shop name. Toolbar: **shop switcher**, the user's role badge, “View public menu” (`/s/:slug`), “Show menu QR”. Below it, section tabs **Menu** (`/panel/shops/:shopId`), **Shop info** (`/panel/shops/:shopId/info`), and **Members** (`/panel/shops/:shopId/members`), with `aria-current="page"` and a green underline on the active one. “All shops” and “Sign out” sit at the bottom.
+- Role badges: Owner is orange-on-secondary with a crown icon; Manager is neutral with a user icon; both always include the text.
+- Shop switcher: an outline button with a store icon, the current shop name (truncated), and an up/down chevron; accessible name “Switch shop. Current shop: <name>”. It opens a shadcn DropdownMenu labeled “Your shops” listing every shop the user is a member of (check mark and `aria-current` on the current one), each with the user's role in small muted text, a separator, “All shops”, and “New shop…”. Works by mouse and keyboard (Enter/ArrowDown open, arrows move, Enter selects); fits a 390px screen.
+- A shop ID the user is not a member of shows “This shop isn't in your account.” / “It may not exist, or you are not a member of it.” with “All shops”, and no item controls.
+
+### Shop info `/panel/shops/:shopId/info`
+- `OWNER`: a form with Shop name, Web address (disabled, “Fixed, because it is printed in QR codes.”), Phone, Address, Township, Region or state — the same hints and validation as the New shop dialog, plus “Leave blank to remove.” on optional fields. Save sends only changed fields; success shows “Shop info saved.” and reloads the form from the stored values (e.g. `09…` → `+959…`). “Undo changes” restores the last saved values and is disabled when nothing changed.
+- `MANAGER`: an Alert “Only owners can change shop info” / “As a manager you can manage this shop’s menu. Ask an owner to update these details.” and a read-only list of the same fields (“Not set” when empty). No inputs.
+
+### Shop members `/panel/shops/:shopId/members`
+- “Members (N)” with “Owners manage the menu and the people in this shop. Managers manage the menu only. Your role: <badge>”.
+- `OWNER` only: an “Add a member” form with Username (hint: they need an eMenu account first) and a Role radio group (Manager — “Manages the menu only.”, default; Owner — “Manages the menu and the people in this shop.”). Errors for unknown or existing members land on the username field with focus. Success shows “Added <name> as manager/owner.” and clears the form.
+- Member rows, owners first: name, “(you)”, role badge, `@username`. `OWNER` sees “Make owner” / “Make manager” and “Remove” on other rows. Every member sees “Leave shop” on their own row. The last owner's row has no role or leave/remove button; owners see “Only owner. Make someone else an owner before changing this.”
+- Remove and Leave open an AlertDialog naming the person and shop; Cancel is safe. Leaving returns to the Shop Board. Stepping down from owner refetches the user's shops, so owner controls disappear at once.
+- The UI hides controls by role only for clarity; the API enforces the same permissions.
 - “Show menu QR” opens a Dialog titled “Menu QR code” with a black-on-white QR (4-module quiet zone), the encoded URL as text, Close, and “Print QR code”. The code is generated in the browser. A local or unset address shows a warning (development) or an error with no code and Print disabled (production). It encodes this shop's `/s/<slug>`. Printing shows only a handout: the shop name, a “Menu” heading, a 90 mm code, and the URL; no navigation, dialog controls, or manager details. No “printed” confirmation, because the page cannot know whether printing happened.
 - “Menu items (N)” with “Add item”, then a responsive item list with name, price, edit, and delete controls, for this shop only. Prefer readable cards on narrow screens over horizontal overflow.
 - Create/edit form: name, optional description, price in whole MMK, optional image URL, a “Dietary information” fieldset (Halal with “only if the ingredients and preparation are halal”, Vegetarian, Vegan; checking Vegan checks Vegetarian, unchecking Vegetarian unchecks Vegan), and a Spice level radio group (Not spicy, Mild, Medium, Hot). The admin list shows the same badges as the public card. Accept a local `/api/images/...` raster path or an external HTTPS URL, with a local example in helper text. Price accepts only whole-kyat integer text from 0 to 2,147,483,647; do not round or truncate decimals. Labels stay above fields. Validate on blur and submit, then revalidate an errored field as it is corrected.

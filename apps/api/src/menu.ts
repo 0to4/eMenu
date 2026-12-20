@@ -2,13 +2,20 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { Hono, type Context } from 'hono'
 import { database } from './database.js'
-import { limitWriteBody, ownedShopId, requireJson, requireManager, requireUuidParam, shopIdBySlug, shopNotFound, type ManagerEnv } from './middleware.js'
+import { limitWriteBody, requireJson, requireManager, requireShopPermission, requireUuidParam, shopIdBySlug, shopNotFound, type ManagerEnv, type ShopEnv } from './middleware.js'
 import { demoShop, sampleItemId, sampleItems } from './sample-menu.js'
+import { memberRoutes } from './members.js'
 
 export function migrateMenu() {
   const migration = readFileSync(new URL('../migrations/001_menu_items.sql', import.meta.url), 'utf8')
   database.exec(migration)
   database.exec('CREATE TABLE IF NOT EXISTS menu_migrations (version INTEGER PRIMARY KEY)')
+  const applied = (version: number) => !!database.prepare('SELECT version FROM menu_migrations WHERE version = ?').get(version)
+  // Migration 5 rebuilds `shop`. With foreign keys ON, DROP TABLE shop would cascade-delete every
+  // menu item, so they are switched off for that run (SQLite's documented table-rebuild procedure;
+  // the pragma only takes effect outside a transaction) and checked before COMMIT.
+  const rebuildsShop = !applied(5)
+  if (rebuildsShop) database.exec('PRAGMA foreign_keys = OFF')
   database.exec('BEGIN IMMEDIATE')
   try {
     if (!database.prepare('SELECT version FROM menu_migrations WHERE version = 2').get()) {
@@ -37,7 +44,10 @@ export function migrateMenu() {
         if (!owner) {
           throw new Error('Existing menu items need a shop owner. Provision a manager first (pnpm --filter @emenu/api manager:create), then rerun db:migrate.')
         }
-        insertDemoShop(owner)
+        // Frozen copy of the v4 insert: later migrations change the shop table.
+        const now = new Date().toISOString()
+        database.prepare('INSERT INTO shop (id, owner_id, slug, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING')
+          .run(demoShop.id, owner, demoShop.slug, demoShop.name, now, now)
       }
       database.prepare(`
         INSERT INTO menu_items_next (id, shop_id, name, description, price_minor, image_url,
@@ -53,10 +63,20 @@ export function migrateMenu() {
       `)
       database.prepare('INSERT INTO menu_migrations (version) VALUES (?)').run(4)
     }
+    if (!applied(5)) {
+      database.exec(readFileSync(new URL('../migrations/005_shop_members.sql', import.meta.url), 'utf8'))
+      database.prepare('INSERT INTO menu_migrations (version) VALUES (?)').run(5)
+    }
+    if (rebuildsShop) {
+      const broken = database.prepare('PRAGMA foreign_key_check').all()
+      if (broken.length > 0) throw new Error(`Migration left ${broken.length} broken foreign key reference(s); rolled back.`)
+    }
     database.exec('COMMIT')
   } catch (error) {
     database.exec('ROLLBACK')
     throw error
+  } finally {
+    if (rebuildsShop) database.exec('PRAGMA foreign_keys = ON')
   }
 }
 
@@ -68,15 +88,17 @@ export function firstManagerId(): string | null {
   return row?.id ?? null
 }
 
-/** Creates the demo shop if it is missing. Returns whether it was inserted. */
+/** Creates the demo shop with `ownerId` as its OWNER if it is missing. Call inside a transaction. */
 export function insertDemoShop(ownerId: string): boolean {
   const now = new Date().toISOString()
   const result = database.prepare(`
-    INSERT INTO shop (id, owner_id, slug, name, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO shop (id, slug, name, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?)
     ON CONFLICT DO NOTHING
-  `).run(demoShop.id, ownerId, demoShop.slug, demoShop.name, now, now)
-  return Number(result.changes) > 0
+  `).run(demoShop.id, demoShop.slug, demoShop.name, now, now)
+  if (Number(result.changes) === 0) return false
+  database.prepare("INSERT INTO shop_member (shop_id, user_id, role, created_at) VALUES (?, ?, 'OWNER', ?)").run(demoShop.id, ownerId, now)
+  return true
 }
 
 export const menuRoutes = new Hono<ManagerEnv>()
@@ -257,15 +279,10 @@ menuRoutes.get('/shops/:slug/menu-items/:id', requireUuidParam('id', 'item'), (c
 
 // ---- Manager routes: session + ownership of :shopId ----
 
-const managerItems = new Hono<ManagerEnv>()
+const managerItems = new Hono<ShopEnv>()
 managerItems.use('*', requireManager, requireUuidParam('shopId', 'shop'))
-managerItems.use('*', async (c, next) => {
-  const shopId = ownedShopId(c.req.param('shopId') ?? '', c.get('userId'))
-  if (!shopId) return c.json(shopNotFound, 404)
-  await next()
-})
 
-managerItems.get('/', (c) => {
+managerItems.get('/', requireShopPermission('shop.view'), (c) => {
   const items = database.prepare(`
     SELECT ${itemColumns} FROM menu_items
     WHERE shop_id = ?
@@ -274,7 +291,7 @@ managerItems.get('/', (c) => {
   return c.json({ items })
 })
 
-managerItems.post('/', requireJson, limitWriteBody, async (c) => {
+managerItems.post('/', requireShopPermission('menu.write'), requireJson, limitWriteBody, async (c) => {
   const body = await readJson(c)
   if (!body.ok) return body.response
   const result = validateInput(body.input, 'create')
@@ -295,7 +312,7 @@ managerItems.post('/', requireJson, limitWriteBody, async (c) => {
   return c.json({ item: toItem(item) }, 201)
 })
 
-managerItems.patch('/:id', requireUuidParam('id', 'item'), requireJson, limitWriteBody, async (c) => {
+managerItems.patch('/:id', requireShopPermission('menu.write'), requireUuidParam('id', 'item'), requireJson, limitWriteBody, async (c) => {
   const body = await readJson(c)
   if (!body.ok) return body.response
   const result = validateInput(body.input, 'patch')
@@ -341,7 +358,7 @@ managerItems.patch('/:id', requireUuidParam('id', 'item'), requireJson, limitWri
   return c.json({ item: toItem(item) })
 })
 
-managerItems.delete('/:id', requireUuidParam('id', 'item'), limitWriteBody, (c) => {
+managerItems.delete('/:id', requireShopPermission('menu.write'), requireUuidParam('id', 'item'), limitWriteBody, (c) => {
   const item = database.prepare('DELETE FROM menu_items WHERE id = ? AND shop_id = ? RETURNING id')
     .get(c.req.param('id').toLowerCase(), c.req.param('shopId')!.toLowerCase())
   if (!item) return c.json(itemNotFound, 404)
@@ -349,3 +366,4 @@ managerItems.delete('/:id', requireUuidParam('id', 'item'), limitWriteBody, (c) 
 })
 
 menuRoutes.route('/manager/shops/:shopId/menu-items', managerItems)
+menuRoutes.route('/manager/shops/:shopId/members', memberRoutes)

@@ -4,6 +4,7 @@ import { auth } from './auth.js'
 import { menuRoutes } from './menu.js'
 import { imageRoutes } from './images.js'
 import { shopRoutes } from './shops.js'
+import { signupRoutes } from './signup.js'
 
 const port = Number(process.env.PORT ?? 3000)
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -28,6 +29,7 @@ app.get('/api/manager', async (c) => {
   }
   return c.json({ user: { id: session.user.id, username: session.user.username, name: session.user.name } })
 })
+app.route('/api', signupRoutes)
 app.route('/api', shopRoutes)
 app.route('/api', menuRoutes)
 app.route('/api', imageRoutes)

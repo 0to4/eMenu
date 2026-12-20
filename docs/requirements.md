@@ -3,9 +3,9 @@
 ## Confirmed scope
 - Product: eMenu, a digital menu for **multiple shops** (restaurants or branches).
 - Two stakeholders: Menu Manager and Customer.
-- A Menu Manager owns one or more shops. Each shop has one owner. A manager sees and changes only their own shops and those shops' items.
+- Users join shops as members with a role, `OWNER` or `MANAGER` (role-based access control). One user can be in many shops and a shop can have many members. A user sees only shops they are a member of.
 - A Menu Manager creates shops from the Shop Board (name, web-address slug, optional phone, address line, township, region) and switches between their shops with a shop switcher.
-- Menu Manager can create, read, update, and delete menu items in a shop they own.
+- `OWNER` and `MANAGER` can both create, read, update, and delete menu items. Only `OWNER` can edit shop info (name, phone, address, township, region; the slug never changes). Only `OWNER` can add members (by existing username), change roles, and remove other members. Any member can leave a shop. Every shop keeps at least one `OWNER`.
 - Images use URLs, not uploaded files.
 - Customers can read any shop's menu at `/s/:slug`, and find shops in a public directory at `/`.
 - Customers can open a menu item's details page at `/s/:slug/menu/:id` from that shop's menu (issue #2).
@@ -15,37 +15,44 @@
 - Panel and menu use Vite + React and shadcn/ui.
 - API uses Hono; persistence uses SQLite.
 - Authentication uses Better Auth with username and password.
+- Anyone can create a manager account at `/panel/signup` (name, username, password). The new manager is signed in and lands on an empty Shop Board. Customers still need no account.
 - Light appearance, based on shadcn, with green and orange.
-- Seed command inserts 30 menu items into the demo shop (`/s/demo`, owned by the oldest manager) using local files from `apps/api/images`, served through `/api/images/:filename`. Local images replace the earlier remote sample-image source.
+- Seed command inserts 30 menu items into the demo shop (`/s/demo`, with the oldest manager as `OWNER`) using local files from `apps/api/images`, served through `/api/images/:filename`. Local images replace the earlier remote sample-image source.
 - Currency: MMK, displayed as whole kyat. Initial sample data is restaurant food and drinks.
 
 ## Implementation defaults
 These make the initial build concrete; they are not additional user requirements. Change them only through an explicit documented decision.
-- Multi-shop, one owner per shop (`shop.owner_id`). No co-managers or staff roles yet; a `shop_member` join table is the intended extension if needed.
-- Existing single-menu data moves into one default shop, “eMenu Demo” (`demo`), owned by the oldest provisioned manager (migration 4).
-- Shop details cannot be edited or deleted yet; the slug is fixed once created because it is printed in QR codes.
+- Multi-shop with memberships (`shop_member`, roles `OWNER` / `MANAGER`). The creator of a shop becomes its `OWNER`. No invitations, no global admin, no per-item permissions.
+- Existing single-menu data moves into one default shop, “eMenu Demo” (`demo`), whose `OWNER` is the oldest provisioned manager (migrations 4–5).
+- Shop info is editable by owners; shops cannot be deleted yet. The slug is fixed once created because it is printed in QR codes.
 - “Menu CRUD” means CRUD of individual food/drink items, not multiple menu collections.
 - One Vite app serves the shop directory at `/`, a shop's menu at `/s/:slug`, item details at `/s/:slug/menu/:id`, sign-in at `/panel/login`, the Shop Board at `/panel`, and a shop's menu manager at `/panel/shops/:shopId`.
 - Customers are anonymous; they need no accounts.
-- Manager accounts are provisioned by an operator, never through public registration. No manager-management UI.
+- Manager accounts come from public signup (`POST /api/signup`) or the operator CLI (`manager:create`). Better Auth's own registration endpoint stays disabled, so every account gets an internal `…@manager.invalid` email and the same validation. No manager-management UI, no email, no email verification, no password reset.
 - Menu fields: name, optional description, price, optional image URL, dietary flags, spice level. No categories, availability flags, allergens, or custom ordering.
 - `priceMinor` stores whole kyat in this app (application exponent 0). This is an explicit whole-kyat convention, not the ISO 4217 MMK minor-unit exponent. Do not divide stored prices by 100.
 - Stable item order per shop: creation time ascending, then ID ascending. Public shop directory: by name. Shop Board: by creation time. No pagination in the initial scope.
 - Successful writes are visible on the next public fetch/reload. No live synchronization requirement.
 
 ## Out of scope
-Ordering, carts, payments, reservations, table-specific QR codes, scan analytics, uploads, customer authentication, public manager signup, password-reset UI, staff administration, co-managers or shop roles, shop editing/deletion, shop transfer between owners, opening hours, maps, analytics, admin or server-side search, fuzzy matching, search history, categories, filters, a separate favorites page, dark mode, and localization. Do not implement them without a new request.
+Ordering, carts, payments, reservations, table-specific QR codes, scan analytics, uploads, customer authentication, customer accounts, signup approval or invite codes, email verification, password reset, staff administration, invitations or invite links, roles beyond OWNER/MANAGER, a global admin, shop deletion, slug changes, shop transfer between owners, opening hours, maps, analytics, admin or server-side search, fuzzy matching, search history, categories, filters, a separate favorites page, dark mode, and localization. Do not implement them without a new request.
 
 ## Acceptance criteria
 | ID | Observable behavior |
 | --- | --- |
 | AUTH-1 | A provisioned manager signs in using username and password and can sign out. Invalid credentials do not create a session. |
 | AUTH-2 | Anonymous or expired sessions cannot access protected shop or menu endpoints; direct API requests are denied too. |
-| SHOP-1 | A signed-in manager sees a Shop Board listing only their own shops (name, web address, place, item count, Manage menu, View) plus a “New shop” placeholder card. Creating a shop with a valid name and unique slug opens that shop's menu manager; a taken slug shows an error on the slug field and keeps the other entries. Local `09…` phone input is stored as E.164. |
+| SHOP-1 | A signed-in manager sees a Shop Board listing only shops they are a member of (name, web address, their role, place, item count, Manage menu, View) plus a “New shop” placeholder card. The creator becomes the new shop's `OWNER`. Creating a shop with a valid name and unique slug opens that shop's menu manager; a taken slug shows an error on the slug field and keeps the other entries. Local `09…` phone input is stored as E.164. |
 | SHOP-2 | The shop switcher lists the manager's shops, marks the current one, and switches by mouse or keyboard; it also links to All shops and New shop. It fits a 390px screen. |
-| SHOP-3 | A manager cannot list, create, change, or delete items in another manager's shop, through the UI or direct API calls; such shops return the same 404 as missing ones. Opening another owner's shop URL in the panel shows “This shop isn't in your account” with no edit controls. |
-| SHOP-4 | Migration 4 keeps every existing item's data, assigns all items to the demo shop owned by the oldest manager, and leaves no broken foreign keys. With items but no manager it refuses and rolls back completely. Rerunning migrations or the seed changes nothing. |
-| AUTH-3 | A customer cannot create a manager account through an exposed registration endpoint. |
+| SHOP-3 | A user who is not a member of a shop cannot list, create, change, or delete its items or members, through the UI or direct API calls; such shops return the same 404 as missing ones. Opening such a shop URL in the panel shows “This shop isn't in your account” with no edit controls. |
+| RBAC-4 | Only an `OWNER` edits shop info on the Shop info tab; saves update the panel heading, switcher, and public page, local `09…` phones are stored as E.164, blank optional fields clear, and the web address is shown locked. A `MANAGER` sees the same info read-only with “Only owners can change shop info”, and gets 403 from the API. Promoting or demoting a member changes this immediately. |
+| RBAC-1 | `OWNER` and `MANAGER` can both manage menu items. Only `OWNER` sees and can use Add member, Make owner / Make manager, and Remove; a `MANAGER` gets 403 for those API calls and sees the member list read-only with only Leave shop. |
+| RBAC-2 | An `OWNER` adds an existing account by username with a role; an unknown username or an existing member shows an error on the username field. Removing a member or leaving asks for confirmation; Cancel changes nothing. A user who steps down from `OWNER` loses the owner controls immediately. |
+| RBAC-3 | A shop always keeps at least one `OWNER`: demoting, removing, or leaving as the last one is refused (409 `LAST_OWNER`, no button in the UI), and the database refuses it for direct SQL and user deletion too. Roles other than exactly `OWNER` / `MANAGER` are rejected. |
+| SHOP-4 | Migrations 4–5 keep every existing item's and shop's data, turn each former owner into an `OWNER` member, assign pre-shop items to the demo shop of the oldest manager, and leaves no broken foreign keys. With items but no manager it refuses and rolls back completely. Rerunning migrations or the seed changes nothing. |
+| AUTH-3 | Better Auth's own `/api/auth/sign-up/email` stays refused and creates no user; the only registration path is `POST /api/signup`. |
+| SIGNUP-1 | A visitor creates a manager account at `/panel/signup` with name (1–80), username (3–30 of letters, digits, `.`, `-`, `_`, `@`), and password (8–128, not equal to the username). Success signs them in and opens the Shop Board, which shows only the New shop placeholder. A signed-in visitor opening the page goes to `/panel`. Login and signup pages link to each other. |
+| SIGNUP-2 | A taken username (any letter case) shows an error on the username field with focus there, and keeps the other entries. Invalid fields are flagged on blur and on submit, with focus on the first one. Extra fields such as `email` or `role` are rejected. Requests without this site's Origin are refused (403). More than 10 attempts per 15 minutes from one address get 429 with `Retry-After`. The password is stored only as a hash. |
 | MENU-1 | A manager creates a valid item; it appears in the panel and public menu and survives API restart. |
 | MENU-2 | A manager edits any supported field; saved values appear after reload. |
 | MENU-3 | Delete requires confirmation; cancel preserves the item, confirm removes it from both views. |

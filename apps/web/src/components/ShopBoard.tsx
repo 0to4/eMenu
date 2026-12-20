@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { RoleBadge } from '@/components/ShopMembers'
 import { normalizePhone, shopPlace, slugify, slugPattern, type ManagedShop } from '@/lib/shops'
 
 type Draft = { name: string; slug: string; phone: string; addressLine: string; township: string; region: string }
@@ -167,7 +168,7 @@ export function ShopBoard({ shops, error, retry, createOpen, setCreateOpen, onCr
             <Card className="h-full">
               <CardHeader>
                 <CardTitle className="flex items-start gap-2"><Store className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" /><h3 className="min-w-0 break-words">{shop.name}</h3></CardTitle>
-                <CardDescription className="break-all">/s/{shop.slug}</CardDescription>
+                <CardDescription className="flex flex-wrap items-center gap-2"><span className="break-all">/s/{shop.slug}</span><RoleBadge role={shop.role} /></CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-1 text-sm text-muted-foreground">
                 {place && <p className="flex items-start gap-1.5 break-words"><MapPin className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{place}</p>}

@@ -17,7 +17,7 @@ try {
       email: `${crypto.randomUUID()}@manager.invalid`,
     },
   })
-  console.log('Manager provisioned. Public registration remains disabled.')
+  console.log("Manager provisioned. Better Auth's own sign-up endpoint stays disabled; self-service signup is /api/signup.")
 } finally {
   database.close()
 }

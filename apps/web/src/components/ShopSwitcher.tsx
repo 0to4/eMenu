@@ -5,7 +5,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
   DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import type { ManagedShop } from '@/lib/shops'
+import { roleLabels, type ManagedShop } from '@/lib/shops'
 
 /** Jump between the manager's own shops, back to the Shop Board, or to a new shop. */
 export function ShopSwitcher({ shops, current }: { shops: ManagedShop[]; current: ManagedShop }) {
@@ -24,6 +24,7 @@ export function ShopSwitcher({ shops, current }: { shops: ManagedShop[]; current
         {shops.map(shop => <DropdownMenuItem key={shop.id} onSelect={() => navigate(`/panel/shops/${shop.id}`)}
           aria-current={shop.id === current.id ? 'page' : undefined}>
           <span className="min-w-0 flex-1 truncate">{shop.name}</span>
+          <span className="text-xs text-muted-foreground">{roleLabels[shop.role]}</span>
           {shop.id === current.id && <Check aria-hidden="true" />}
         </DropdownMenuItem>)}
       </DropdownMenuGroup>

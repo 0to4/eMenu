@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { database } from './database.js'
-import { limitWriteBody, requireJson, requireManager, shopNotFound, type ManagerEnv } from './middleware.js'
+import { limitWriteBody, requireJson, requireManager, requireShopPermission, requireUuidParam, shopNotFound, type ShopEnv } from './middleware.js'
 
-export const shopRoutes = new Hono<ManagerEnv>()
+export const shopRoutes = new Hono<ShopEnv>()
 
 type ShopInput = {
   name: string
@@ -49,9 +49,44 @@ export function validateShop(input: unknown): { value: ShopInput; fields?: never
   return Object.keys(fields).length > 0 ? { fields } : { value: { name, slug, phone, addressLine, township, region } }
 }
 
+type ShopPatch = Partial<Omit<ShopInput, 'slug'>>
+const editable = ['name', 'phone', 'addressLine', 'township', 'region'] as const
+
+/** PATCH: any nonempty subset of the editable fields. The slug is fixed: it is printed in QR codes. */
+export function validateShopPatch(input: unknown): { value: ShopPatch; fields?: never } | { fields: Record<string, string>; value?: never } {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return { fields: { body: 'Supply a JSON object.' } }
+  const source = input as Record<string, unknown>
+  const fields: Record<string, string> = Object.create(null)
+  for (const key of Object.keys(source)) {
+    if (key === 'slug') fields.slug = 'The web address cannot be changed; it is printed in QR codes.'
+    else if (!(editable as readonly string[]).includes(key)) fields[key] = 'This property is not supported.'
+  }
+  if (Object.keys(source).length === 0) fields.body = 'Supply at least one shop field.'
+  const value: ShopPatch = {}
+  if (Object.hasOwn(source, 'name')) {
+    const name = typeof source.name === 'string' ? source.name.trim() : ''
+    if (name.length < 1 || name.length > 120) fields.name = 'Enter a shop name between 1 and 120 characters.'
+    else value.name = name
+  }
+  if (Object.hasOwn(source, 'phone')) {
+    const phone = optionalText(source, 'phone', 16, fields)
+    if (phone !== null && !fields.phone && !phonePattern.test(phone)) fields.phone = 'Use international format, e.g. +959123456789.'
+    else if (!fields.phone) value.phone = phone
+  }
+  // Blank text or null clears an optional field.
+  if (Object.hasOwn(source, 'addressLine')) { const v = optionalText(source, 'addressLine', 300, fields); if (!fields.addressLine) value.addressLine = v }
+  if (Object.hasOwn(source, 'township')) { const v = optionalText(source, 'township', 80, fields); if (!fields.township) value.township = v }
+  if (Object.hasOwn(source, 'region')) { const v = optionalText(source, 'region', 80, fields); if (!fields.region) value.region = v }
+  return Object.keys(fields).length > 0 ? { fields } : { value }
+}
+
 const publicColumns = `slug, name, phone, address_line AS addressLine, township, region`
-const managerColumns = `id, ${publicColumns}, created_at AS createdAt, updated_at AS updatedAt,
-  (SELECT count(*) FROM menu_items WHERE menu_items.shop_id = shop.id) AS itemCount`
+// One member's view of a shop: its fields plus their role and the live item count.
+const managerSelect = `SELECT shop.id, shop.slug, shop.name, shop.phone, shop.address_line AS addressLine,
+    shop.township, shop.region, shop.created_at AS createdAt, shop.updated_at AS updatedAt,
+    shop_member.role,
+    (SELECT count(*) FROM menu_items WHERE menu_items.shop_id = shop.id) AS itemCount
+  FROM shop JOIN shop_member ON shop_member.shop_id = shop.id`
 
 shopRoutes.onError((_error, c) => c.json({
   error: { code: 'INTERNAL_ERROR', message: 'Something went wrong. Please try again.' },
@@ -72,10 +107,10 @@ shopRoutes.get('/shops/:slug', (c) => {
   return c.json({ shop })
 })
 
-// ---- Manager: only the signed-in user's own shops ----
+// ---- Manager: only shops the signed-in user is a member of ----
 
 shopRoutes.get('/manager/shops', requireManager, (c) => {
-  const shops = database.prepare(`SELECT ${managerColumns} FROM shop WHERE owner_id = ? ORDER BY created_at ASC, id ASC`)
+  const shops = database.prepare(`${managerSelect} WHERE shop_member.user_id = ? ORDER BY shop.created_at ASC, shop.id ASC`)
     .all(c.get('userId'))
   return c.json({ shops })
 })
@@ -91,12 +126,22 @@ shopRoutes.post('/manager/shops', requireManager, requireJson, limitWriteBody, a
   }
   const value = result.value
   const now = new Date().toISOString()
+  const id = randomUUID()
   try {
-    const shop = database.prepare(`
-      INSERT INTO shop (id, owner_id, slug, name, phone, address_line, township, region, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      RETURNING ${managerColumns}
-    `).get(randomUUID(), c.get('userId'), value.slug, value.name, value.phone, value.addressLine, value.township, value.region, now, now)
+    // The shop and its first OWNER are written together, so a shop never exists without an owner.
+    database.exec('BEGIN IMMEDIATE')
+    try {
+      database.prepare(`
+        INSERT INTO shop (id, slug, name, phone, address_line, township, region, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(id, value.slug, value.name, value.phone, value.addressLine, value.township, value.region, now, now)
+      database.prepare("INSERT INTO shop_member (shop_id, user_id, role, created_at) VALUES (?, ?, 'OWNER', ?)").run(id, c.get('userId'), now)
+      database.exec('COMMIT')
+    } catch (error) {
+      database.exec('ROLLBACK')
+      throw error
+    }
+    const shop = database.prepare(`${managerSelect} WHERE shop.id = ? AND shop_member.user_id = ?`).get(id, c.get('userId'))
     return c.json({ shop }, 201)
   } catch (error) {
     if (error instanceof Error && /UNIQUE constraint failed: shop\.slug/.test(error.message)) {
@@ -104,4 +149,34 @@ shopRoutes.post('/manager/shops', requireManager, requireJson, limitWriteBody, a
     }
     throw error
   }
+})
+
+// Shop info: OWNER only (permission shop.edit). Managers can read it through GET /manager/shops.
+shopRoutes.patch('/manager/shops/:shopId', requireManager, requireUuidParam('shopId', 'shop'), requireShopPermission('shop.edit'), requireJson, limitWriteBody, async (c) => {
+  let input: unknown
+  try { input = await c.req.json() } catch {
+    return c.json({ error: { code: 'INVALID_JSON', message: 'Supply valid JSON.' } }, 400)
+  }
+  const result = validateShopPatch(input)
+  if (result.fields) {
+    return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Check the supplied fields.', fields: result.fields } }, 400)
+  }
+  const value = result.value
+  const has = (key: keyof ShopPatch) => Number(Object.hasOwn(value, key))
+  const shopId = c.get('membership').shopId
+  database.prepare(`
+    UPDATE shop SET
+      name = CASE WHEN ? THEN ? ELSE name END,
+      phone = CASE WHEN ? THEN ? ELSE phone END,
+      address_line = CASE WHEN ? THEN ? ELSE address_line END,
+      township = CASE WHEN ? THEN ? ELSE township END,
+      region = CASE WHEN ? THEN ? ELSE region END,
+      updated_at = ?
+    WHERE id = ?
+  `).run(
+    has('name'), value.name ?? null, has('phone'), value.phone ?? null, has('addressLine'), value.addressLine ?? null,
+    has('township'), value.township ?? null, has('region'), value.region ?? null, new Date().toISOString(), shopId,
+  )
+  const shop = database.prepare(`${managerSelect} WHERE shop.id = ? AND shop_member.user_id = ?`).get(shopId, c.get('userId'))
+  return c.json({ shop })
 })

@@ -2,6 +2,7 @@ import type { MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { auth } from './auth.js'
 import { database } from './database.js'
+import { can, type Permission, type ShopRole } from './permissions.js'
 
 export type ManagerEnv = { Variables: { userId: string } }
 
@@ -48,13 +49,32 @@ export function requireUuidParam(param: string, label: string): MiddlewareHandle
 
 export const shopNotFound = { error: { code: 'NOT_FOUND', message: 'Shop not found.' } } as const
 
+export type Membership = { shopId: string; role: ShopRole }
+export type ShopEnv = { Variables: { userId: string; membership: Membership } }
+
+/** The caller's membership in this shop, or null when they are not a member (or it does not exist). */
+export function membershipOf(shopId: string, userId: string): Membership | null {
+  const row = database.prepare('SELECT shop_id AS shopId, role FROM shop_member WHERE shop_id = ? AND user_id = ?')
+    .get(shopId.toLowerCase(), userId) as Membership | undefined
+  return row ?? null
+}
+
 /**
- * The shop only if this user owns it. Another owner's shop gets the same 404 as a missing
- * one, so the API never confirms that someone else's shop ID exists.
+ * RBAC gate for `/manager/shops/:shopId/...`. Run after requireManager and the UUID check.
+ * - Not a member (or no such shop): 404, the same as a missing shop, so non-members cannot
+ *   learn that a shop ID exists.
+ * - A member whose role lacks the permission: 403. They already know the shop exists.
  */
-export function ownedShopId(shopId: string, userId: string): string | null {
-  const row = database.prepare('SELECT id FROM shop WHERE id = ? AND owner_id = ?').get(shopId.toLowerCase(), userId) as { id: string } | undefined
-  return row?.id ?? null
+export function requireShopPermission(permission: Permission): MiddlewareHandler<ShopEnv> {
+  return async (c, next) => {
+    const membership = membershipOf(c.req.param('shopId') ?? '', c.get('userId'))
+    if (!membership) return c.json(shopNotFound, 404)
+    if (!can(membership.role, permission)) {
+      return c.json({ error: { code: 'FORBIDDEN', message: 'Your role in this shop does not allow this.' } }, 403)
+    }
+    c.set('membership', membership)
+    await next()
+  }
 }
 
 /** Public lookup by slug. */
