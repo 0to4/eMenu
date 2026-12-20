@@ -12,3 +12,5 @@ dist/
 /CLAUDE.md
 /ASSESSMENT.md
 /*.pdf
+.neon
+.vercel

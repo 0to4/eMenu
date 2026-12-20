@@ -1,35 +1,32 @@
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { Hono, type MiddlewareHandler } from 'hono'
-import { bodyLimit } from 'hono/body-limit'
-import { auth } from './auth.js'
-import { database } from './database.js'
+import { Hono, type Context } from 'hono'
+import { isCheckViolation, many, one } from './database.js'
+import { limitWriteBody, requireJson, requireManager, requireShopPermission, requireUuidParam, shopIdBySlug, shopNotFound, type ManagerEnv, type ShopEnv } from './middleware.js'
+import { memberRoutes } from './members.js'
 
-export function migrateMenu() {
-  const migration = readFileSync(new URL('../migrations/001_menu_items.sql', import.meta.url), 'utf8')
-  database.exec(migration)
-  database.exec('CREATE TABLE IF NOT EXISTS menu_migrations (version INTEGER PRIMARY KEY)')
-  database.exec('BEGIN IMMEDIATE')
-  try {
-    if (!database.prepare('SELECT version FROM menu_migrations WHERE version = 2').get()) {
-      database.exec(readFileSync(new URL('../migrations/002_local_images.sql', import.meta.url), 'utf8'))
-      database.prepare('INSERT INTO menu_migrations (version) VALUES (?)').run(2)
-    }
-    database.exec('COMMIT')
-  } catch (error) {
-    database.exec('ROLLBACK')
-    throw error
-  }
-}
-
-export const menuRoutes = new Hono()
+export const menuRoutes = new Hono<ManagerEnv>()
 
 type MenuInput = {
   name: string
   description: string | null
   priceMinor: number
   imageUrl: string | null
+  isHalal: boolean
+  isVegetarian: boolean
+  isVegan: boolean
+  spiceLevel: number
 }
+
+const flagFields = ['isHalal', 'isVegetarian', 'isVegan'] as const
+
+// Quoted aliases: Postgres folds unquoted identifiers to lower case.
+const itemColumns = `id, name, description, price_minor AS "priceMinor",
+  image_url AS "imageUrl", is_halal AS "isHalal", is_vegetarian AS "isVegetarian",
+  is_vegan AS "isVegan", spice_level AS "spiceLevel",
+  created_at AS "createdAt", updated_at AS "updatedAt"`
+
+const veganMessage = 'A vegan item must also be vegetarian.'
+const isVeganCheckFailure = (error: unknown) => isCheckViolation(error, 'menu_items_vegan_requires_vegetarian')
 
 type Validation<T> = { value: T; fields?: never } | { fields: Record<string, string>; value?: never }
 
@@ -41,9 +38,11 @@ function validateInput(input: unknown, mode: 'create' | 'patch'): Validation<Par
   }
 
   const fields: Record<string, string> = Object.create(null)
-  const value: Partial<MenuInput> = mode === 'create' ? { description: null, imageUrl: null } : {}
+  const value: Partial<MenuInput> = mode === 'create'
+    ? { description: null, imageUrl: null, isHalal: false, isVegetarian: false, isVegan: false, spiceLevel: 0 }
+    : {}
   const source = input as Record<string, unknown>
-  const allowed = ['name', 'description', 'priceMinor', 'imageUrl']
+  const allowed = ['name', 'description', 'priceMinor', 'imageUrl', ...flagFields, 'spiceLevel']
   for (const key of Object.keys(source)) {
     if (!allowed.includes(key)) fields[key] = 'This property is not supported.'
   }
@@ -112,123 +111,142 @@ function validateInput(input: unknown, mode: 'create' | 'patch'): Validation<Par
     }
   }
 
+  for (const flag of flagFields) {
+    if (!Object.hasOwn(source, flag)) continue
+    if (typeof source[flag] !== 'boolean') fields[flag] = 'Use true or false.'
+    else value[flag] = source[flag]
+  }
+  if (Object.hasOwn(source, 'spiceLevel')) {
+    if (typeof source.spiceLevel !== 'number' || !Number.isInteger(source.spiceLevel)
+      || source.spiceLevel < 0 || source.spiceLevel > 3) {
+      fields.spiceLevel = 'Use a whole number from 0 (not spicy) to 3 (hot).'
+    } else {
+      value.spiceLevel = source.spiceLevel
+    }
+  }
+  // When both are in the request, report the conflict here. A PATCH that changes only one
+  // of them is checked by the database against the stored value.
+  if (value.isVegan === true && value.isVegetarian === false && !fields.isVegan) {
+    fields.isVegan = veganMessage
+  }
+
   return Object.keys(fields).length > 0 ? { fields } : { value }
 }
 
-const requireManager: MiddlewareHandler = async (c, next) => {
-  c.header('Cache-Control', 'no-store')
-  const session = await auth.api.getSession({ headers: c.req.raw.headers })
-  if (!session) {
-    return c.json({ error: { code: 'UNAUTHORIZED', message: 'Sign in to continue.' } }, 401)
+const itemNotFound = { error: { code: 'NOT_FOUND', message: 'Menu item not found.' } } as const
+
+async function readJson(c: Context): Promise<{ ok: true; input: unknown } | { ok: false; response: Response }> {
+  try {
+    return { ok: true, input: await c.req.json() }
+  } catch {
+    return { ok: false, response: c.json({ error: { code: 'INVALID_JSON', message: 'Supply valid JSON.' } }, 400) }
   }
-  const origin = c.req.header('Origin')
-  if (origin && origin !== new URL(auth.options.baseURL as string).origin) {
-    return c.json({ error: { code: 'INVALID_ORIGIN', message: 'Origin not allowed.' } }, 403)
-  }
-  await next()
 }
 
-const requireJson: MiddlewareHandler = async (c, next) => {
-  const contentType = c.req.header('Content-Type') ?? ''
-  if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?\s*$/i.test(contentType)) {
-    return c.json({ error: { code: 'UNSUPPORTED_MEDIA_TYPE', message: 'Use application/json with UTF-8 encoding.' } }, 415)
-  }
-  await next()
-}
-
-const limitWriteBody = bodyLimit({
-  maxSize: 32 * 1024,
-  onError: (c) => c.json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body exceeds 32 KiB.' } }, 413),
+menuRoutes.onError((error, c) => {
+  // Log the real cause server-side; the client only sees a generic message.
+  console.error(`[api] ${c.req.method} ${c.req.path} failed:`, error)
+  return c.json({
+  error: { code: 'INTERNAL_ERROR', message: 'Something went wrong. Please try again.' },
+}, 500)
 })
 
-const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const requireItemId: MiddlewareHandler = async (c, next) => {
-  if (!uuidPattern.test(c.req.param('id') ?? '')) {
-    return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Supply a valid item UUID.' } }, 400)
-  }
-  await next()
-}
+// ---- Public reads, by shop slug ----
 
-menuRoutes.onError((_error, c) => c.json({
-  error: { code: 'INTERNAL_ERROR', message: 'Something went wrong. Please try again.' },
-}, 500))
-
-menuRoutes.get('/menu-items', (c) => {
-  const items = database.prepare(`
-    SELECT id, name, description, price_minor AS priceMinor,
-      image_url AS imageUrl, created_at AS createdAt, updated_at AS updatedAt
-    FROM menu_items
-    ORDER BY created_at ASC, id ASC
-  `).all()
-
+menuRoutes.get('/shops/:slug/menu-items', async (c) => {
   c.header('Cache-Control', 'no-store')
+  const shopId = await shopIdBySlug(c.req.param('slug'))
+  if (!shopId) return c.json(shopNotFound, 404)
+  const items = await many(`SELECT ${itemColumns} FROM menu_items WHERE shop_id = $1 ORDER BY created_at ASC, id ASC`, [shopId])
   return c.json({ items })
 })
 
-menuRoutes.post('/menu-items', requireManager, requireJson, limitWriteBody, async (c) => {
-  let input: unknown
-  try {
-    input = await c.req.json()
-  } catch {
-    return c.json({ error: { code: 'INVALID_JSON', message: 'Supply valid JSON.' } }, 400)
-  }
-  const result = validateInput(input, 'create')
-  if (result.fields) {
-    return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Check the supplied fields.', fields: result.fields } }, 400)
-  }
-
-  const value = result.value
-  const now = new Date().toISOString()
-  const item = database.prepare(`
-    INSERT INTO menu_items (id, name, description, price_minor, image_url, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-    RETURNING id, name, description, price_minor AS priceMinor,
-      image_url AS imageUrl, created_at AS createdAt, updated_at AS updatedAt
-  `).get(randomUUID(), value.name, value.description, value.priceMinor, value.imageUrl, now, now)
-  return c.json({ item }, 201)
-})
-
-menuRoutes.patch('/menu-items/:id', requireManager, requireItemId, requireJson, limitWriteBody, async (c) => {
-  let input: unknown
-  try {
-    input = await c.req.json()
-  } catch {
-    return c.json({ error: { code: 'INVALID_JSON', message: 'Supply valid JSON.' } }, 400)
-  }
-  const result = validateInput(input, 'patch')
-  if (result.fields) {
-    return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Check the supplied fields.', fields: result.fields } }, 400)
-  }
-
-  const value = result.value
-  const item = database.prepare(`
-    UPDATE menu_items SET
-      name = CASE WHEN ? THEN ? ELSE name END,
-      description = CASE WHEN ? THEN ? ELSE description END,
-      price_minor = CASE WHEN ? THEN ? ELSE price_minor END,
-      image_url = CASE WHEN ? THEN ? ELSE image_url END,
-      updated_at = ?
-    WHERE id = ?
-    RETURNING id, name, description, price_minor AS priceMinor,
-      image_url AS imageUrl, created_at AS createdAt, updated_at AS updatedAt
-  `).get(
-    Number(Object.hasOwn(value, 'name')), value.name ?? null,
-    Number(Object.hasOwn(value, 'description')), value.description ?? null,
-    Number(Object.hasOwn(value, 'priceMinor')), value.priceMinor ?? null,
-    Number(Object.hasOwn(value, 'imageUrl')), value.imageUrl ?? null,
-    new Date().toISOString(), c.req.param('id').toLowerCase(),
-  )
-  if (!item) {
-    return c.json({ error: { code: 'NOT_FOUND', message: 'Menu item not found.' } }, 404)
-  }
+menuRoutes.get('/shops/:slug/menu-items/:id', requireUuidParam('id', 'item'), async (c) => {
+  c.header('Cache-Control', 'no-store')
+  const shopId = await shopIdBySlug(c.req.param('slug'))
+  if (!shopId) return c.json(shopNotFound, 404)
+  // An item from another shop is "not found" under this shop's URL.
+  const item = await one(`SELECT ${itemColumns} FROM menu_items WHERE id = $1 AND shop_id = $2`, [c.req.param('id').toLowerCase(), shopId])
+  if (!item) return c.json(itemNotFound, 404)
   return c.json({ item })
 })
 
-menuRoutes.delete('/menu-items/:id', requireManager, requireItemId, limitWriteBody, (c) => {
-  const item = database.prepare('DELETE FROM menu_items WHERE id = ? RETURNING id')
-    .get(c.req.param('id').toLowerCase())
-  if (!item) {
-    return c.json({ error: { code: 'NOT_FOUND', message: 'Menu item not found.' } }, 404)
+// ---- Manager routes: session + role in :shopId ----
+
+const managerItems = new Hono<ShopEnv>()
+managerItems.use('*', requireManager, requireUuidParam('shopId', 'shop'))
+
+managerItems.get('/', requireShopPermission('shop.view'), async (c) => {
+  const items = await many(`SELECT ${itemColumns} FROM menu_items WHERE shop_id = $1 ORDER BY created_at ASC, id ASC`, [c.get('membership').shopId])
+  return c.json({ items })
+})
+
+managerItems.post('/', requireShopPermission('menu.write'), requireJson, limitWriteBody, async (c) => {
+  const body = await readJson(c)
+  if (!body.ok) return body.response
+  const result = validateInput(body.input, 'create')
+  if (result.fields) {
+    return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Check the supplied fields.', fields: result.fields } }, 400)
   }
+  const value = result.value
+  const now = new Date().toISOString()
+  const item = await one(`
+    INSERT INTO menu_items (id, shop_id, name, description, price_minor, image_url,
+      is_halal, is_vegetarian, is_vegan, spice_level, created_at, updated_at)
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+    RETURNING ${itemColumns}
+  `, [randomUUID(), c.get('membership').shopId, value.name, value.description, value.priceMinor, value.imageUrl,
+    value.isHalal, value.isVegetarian, value.isVegan, value.spiceLevel, now])
+  return c.json({ item }, 201)
+})
+
+managerItems.patch('/:id', requireShopPermission('menu.write'), requireUuidParam('id', 'item'), requireJson, limitWriteBody, async (c) => {
+  const body = await readJson(c)
+  if (!body.ok) return body.response
+  const result = validateInput(body.input, 'patch')
+  if (result.fields) {
+    return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Check the supplied fields.', fields: result.fields } }, 400)
+  }
+  const value = result.value
+  const has = (key: keyof MenuInput) => Object.hasOwn(value, key)
+  let item: unknown
+  try {
+    item = await one(`
+      UPDATE menu_items SET
+        name = CASE WHEN $1::boolean THEN $2 ELSE name END,
+        description = CASE WHEN $3::boolean THEN $4 ELSE description END,
+        price_minor = CASE WHEN $5::boolean THEN $6::integer ELSE price_minor END,
+        image_url = CASE WHEN $7::boolean THEN $8 ELSE image_url END,
+        is_halal = CASE WHEN $9::boolean THEN $10::boolean ELSE is_halal END,
+        is_vegetarian = CASE WHEN $11::boolean THEN $12::boolean ELSE is_vegetarian END,
+        is_vegan = CASE WHEN $13::boolean THEN $14::boolean ELSE is_vegan END,
+        spice_level = CASE WHEN $15::boolean THEN $16::smallint ELSE spice_level END,
+        updated_at = $17
+      WHERE id = $18 AND shop_id = $19
+      RETURNING ${itemColumns}
+    `, [
+      has('name'), value.name ?? null, has('description'), value.description ?? null,
+      has('priceMinor'), value.priceMinor ?? null, has('imageUrl'), value.imageUrl ?? null,
+      has('isHalal'), value.isHalal ?? null, has('isVegetarian'), value.isVegetarian ?? null,
+      has('isVegan'), value.isVegan ?? null, has('spiceLevel'), value.spiceLevel ?? null,
+      new Date().toISOString(), c.req.param('id').toLowerCase(), c.get('membership').shopId,
+    ])
+  } catch (error) {
+    // e.g. PATCH { isVegetarian: false } on a stored vegan item.
+    if (isVeganCheckFailure(error)) {
+      return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Check the supplied fields.', fields: { isVegan: veganMessage } } }, 400)
+    }
+    throw error
+  }
+  if (!item) return c.json(itemNotFound, 404)
+  return c.json({ item })
+})
+
+managerItems.delete('/:id', requireShopPermission('menu.write'), requireUuidParam('id', 'item'), limitWriteBody, async (c) => {
+  const item = await one('DELETE FROM menu_items WHERE id = $1 AND shop_id = $2 RETURNING id', [c.req.param('id').toLowerCase(), c.get('membership').shopId])
+  if (!item) return c.json(itemNotFound, 404)
   return c.body(null, 204)
 })
+
+menuRoutes.route('/manager/shops/:shopId/menu-items', managerItems)
+menuRoutes.route('/manager/shops/:shopId/members', memberRoutes)
