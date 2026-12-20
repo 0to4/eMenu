@@ -65,6 +65,7 @@ Local images: `GET` and `HEAD /api/images/:filename` serve raster images from `a
 | GET | `/api/manager/shops` | Manager session | 200 `{ "shops": [manager shop, ...] }`, shops the caller is a member of |
 | POST | `/api/manager/shops` | Manager session | 201 `{ "shop": manager shop }`; the caller becomes its `OWNER` |
 | PATCH | `/api/manager/shops/:shopId` | `shop.edit` | 200 `{ "shop": manager shop }` |
+| POST | `/api/manager/shops/:shopId/images` | `menu.write` | 201 `{ "url", "contentType", "size" }`; body is the raw image |
 | GET | `/api/manager/shops/:shopId/menu-items` | `shop.view` | 200 `{ "items": [...] }` |
 | POST | `/api/manager/shops/:shopId/menu-items` | `menu.write` | 201 `{ "item": ... }` |
 | PATCH | `/api/manager/shops/:shopId/menu-items/:id` | `menu.write` | 200 `{ "item": ... }` |
@@ -115,6 +116,11 @@ Every `/api/manager/shops/:shopId/*` request is checked in this order: live sess
 - `slug` is rejected with `fields.slug` (“The web address cannot be changed; it is printed in QR codes.”). Unknown properties are rejected. `updated_at` is set on success.
 - A `MANAGER` gets 403 `FORBIDDEN`; a non-member 404.
 
+### Photo upload (POST `/api/manager/shops/:shopId/images`, `menu.write`)
+- Body: the raw file bytes; `Content-Type` must be `image/jpeg`, `image/png`, `image/webp`, `image/gif`, or `image/avif` (anything else, including SVG, is 415). At most 5 MB (413). Empty body or bytes that do not match the declared type (magic-number check) → 400.
+- Stored in Neon Object Storage bucket `menu` (`public_read`) under a new key `shops/<shopId>/<uuid>.<ext>`, with `Cache-Control: public, max-age=31536000, immutable`. Response 201 `{ "url": "https://<branch>.storage.<region>.aws.neon.tech/menu/shops/<shopId>/<uuid>.png", "contentType": "image/png", "size": 123 }`. Save it on an item with PATCH `imageUrl`.
+- Anyone can GET the object by URL; only the API can write (anonymous `PUT` to the bucket is refused). Non-members get 404, anonymous callers 401.
+
 ### Members (under `/api/manager/shops/:shopId/members`)
 - POST body: `username` (matched case-insensitively against existing accounts) and `role` (`"OWNER"` or `"MANAGER"`, exact uppercase). Unknown username → 404 `USER_NOT_FOUND` with `fields.username`; already a member → 409 `ALREADY_MEMBER`; other properties are rejected. There are no invitations: the person signs up first.
 - PATCH body: `role` only. `:userId` is the Better Auth user ID (not a UUID); unknown → 404.
@@ -127,6 +133,7 @@ POST requires `name` and `priceMinor`; omitted `description` and `imageUrl` defa
 - Description: trimmed string up to 2,000 characters or null. Normalize blank text to null.
 - Price: JSON integer from 0 through 2,147,483,647; reject strings, fractions, negatives, and null.
 - Image URL: trimmed absolute HTTPS URL without credentials, or a same-origin `/api/images/<raster-filename>` path, up to 2,048 characters or null; blank text becomes null. Local filenames must have a supported raster extension, with no decoded separators, hidden names, query strings, or fragments. Other relative paths, protocol-relative URLs, and non-HTTPS external schemes are rejected.
+- Uploaded photos: the `url` returned by the upload endpoint is an absolute HTTPS URL in the Neon `menu` bucket and is stored like any other image URL.
 - Dietary flags: JSON booleans only; reject strings, numbers, and null. Spice level: JSON integer 0–3.
 - `isVegan: true` requires `isVegetarian: true`. When both are in one request the API reports it; a PATCH that changes only one of them is checked against the stored value by a database constraint. Either way the response is 400 `VALIDATION_ERROR` with `fields.isVegan`, and the row is unchanged.
 - Reject unknown write properties, including client-supplied IDs, shop IDs, and timestamps.
@@ -158,8 +165,8 @@ POST requires `name` and `priceMinor`; omitted `description` and `imageUrl` defa
 | 404 | Unknown slug; shop not found **or the caller is not a member**; item or member not found in that shop; `USER_NOT_FOUND` when adding a member |
 | 409 | `SLUG_TAKEN`; `USERNAME_TAKEN` (signup); `ALREADY_MEMBER`; `LAST_OWNER` (would leave a shop without an owner) |
 | 429 | `TOO_MANY_REQUESTS`: signup rate limit; see `Retry-After` |
-| 413 | Request body exceeds configured limit |
-| 415 | Unsupported write content type |
+| 413 | Request body exceeds configured limit (32 KiB JSON; 5 MB photo upload) |
+| 415 | Unsupported write content type, or an upload that is not JPEG/PNG/WebP/GIF/AVIF |
 | 500 | Unexpected server failure; generic client message |
 
 Authenticate protected routes before applying shop or item operations. Better Auth endpoint responses are not wrapped in this application error shape.

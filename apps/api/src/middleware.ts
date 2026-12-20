@@ -1,7 +1,7 @@
 import type { MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { auth } from './auth.js'
-import { database } from './database.js'
+import { one } from './database.js'
 import { can, type Permission, type ShopRole } from './permissions.js'
 
 export type ManagerEnv = { Variables: { userId: string } }
@@ -53,10 +53,8 @@ export type Membership = { shopId: string; role: ShopRole }
 export type ShopEnv = { Variables: { userId: string; membership: Membership } }
 
 /** The caller's membership in this shop, or null when they are not a member (or it does not exist). */
-export function membershipOf(shopId: string, userId: string): Membership | null {
-  const row = database.prepare('SELECT shop_id AS shopId, role FROM shop_member WHERE shop_id = ? AND user_id = ?')
-    .get(shopId.toLowerCase(), userId) as Membership | undefined
-  return row ?? null
+export async function membershipOf(shopId: string, userId: string): Promise<Membership | null> {
+  return one<Membership>('SELECT shop_id AS "shopId", role FROM shop_member WHERE shop_id = $1 AND user_id = $2', [shopId.toLowerCase(), userId])
 }
 
 /**
@@ -67,7 +65,7 @@ export function membershipOf(shopId: string, userId: string): Membership | null 
  */
 export function requireShopPermission(permission: Permission): MiddlewareHandler<ShopEnv> {
   return async (c, next) => {
-    const membership = membershipOf(c.req.param('shopId') ?? '', c.get('userId'))
+    const membership = await membershipOf(c.req.param('shopId') ?? '', c.get('userId'))
     if (!membership) return c.json(shopNotFound, 404)
     if (!can(membership.role, permission)) {
       return c.json({ error: { code: 'FORBIDDEN', message: 'Your role in this shop does not allow this.' } }, 403)
@@ -78,7 +76,6 @@ export function requireShopPermission(permission: Permission): MiddlewareHandler
 }
 
 /** Public lookup by slug. */
-export function shopIdBySlug(slug: string): string | null {
-  const row = database.prepare('SELECT id FROM shop WHERE slug = ?').get(slug) as { id: string } | undefined
-  return row?.id ?? null
+export async function shopIdBySlug(slug: string): Promise<string | null> {
+  return (await one<{ id: string }>('SELECT id FROM shop WHERE slug = $1', [slug]))?.id ?? null
 }

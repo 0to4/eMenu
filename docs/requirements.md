@@ -6,14 +6,14 @@
 - Users join shops as members with a role, `OWNER` or `MANAGER` (role-based access control). One user can be in many shops and a shop can have many members. A user sees only shops they are a member of.
 - A Menu Manager creates shops from the Shop Board (name, web-address slug, optional phone, address line, township, region) and switches between their shops with a shop switcher.
 - `OWNER` and `MANAGER` can both create, read, update, and delete menu items. Only `OWNER` can edit shop info (name, phone, address, township, region; the slug never changes). Only `OWNER` can add members (by existing username), change roles, and remove other members. Any member can leave a shop. Every shop keeps at least one `OWNER`.
-- Images use URLs, not uploaded files.
+- Managers upload item photos (JPEG, PNG, WebP, GIF, AVIF, up to 5 MB); they are stored in Neon Object Storage (public bucket `menu`). External HTTPS image URLs and the bundled sample images also work.
 - Customers can read any shop's menu at `/s/:slug`, and find shops in a public directory at `/`.
 - Customers can open a menu item's details page at `/s/:slug/menu/:id` from that shop's menu (issue #2).
 - Menu items carry dietary attributes set by a manager: halal, vegetarian, vegan, and a 0–3 spice level. Customers see them as badges (issue #9). Sample data never marks an item halal.
 - Customers can mark menu items as favorites; selections are kept per shop in browser localStorage without an account.
 - Customers can search the public menu by item name and description. Search is client-side over the already-loaded items (issue #5).
 - Panel and menu use Vite + React and shadcn/ui.
-- API uses Hono; persistence uses SQLite.
+- API uses Hono; persistence uses Neon Lakebase Postgres (pooled connection for the app, direct for migrations). Better Auth stays self-hosted on the same database (not Neon Auth).
 - Authentication uses Better Auth with username and password.
 - Anyone can create a manager account at `/panel/signup` (name, username, password). The new manager is signed in and lands on an empty Shop Board. Customers still need no account.
 - Light appearance, based on shadcn, with green and orange.
@@ -35,7 +35,7 @@ These make the initial build concrete; they are not additional user requirements
 - Successful writes are visible on the next public fetch/reload. No live synchronization requirement.
 
 ## Out of scope
-Ordering, carts, payments, reservations, table-specific QR codes, scan analytics, uploads, customer authentication, customer accounts, signup approval or invite codes, email verification, password reset, staff administration, invitations or invite links, roles beyond OWNER/MANAGER, a global admin, shop deletion, slug changes, shop transfer between owners, opening hours, maps, analytics, admin or server-side search, fuzzy matching, search history, categories, filters, a separate favorites page, dark mode, and localization. Do not implement them without a new request.
+Ordering, carts, payments, reservations, table-specific QR codes, scan analytics, image editing or cropping, deleting replaced photos from storage, customer authentication, customer accounts, signup approval or invite codes, email verification, password reset, staff administration, invitations or invite links, roles beyond OWNER/MANAGER, a global admin, shop deletion, slug changes, shop transfer between owners, opening hours, maps, analytics, admin or server-side search, fuzzy matching, search history, categories, filters, a separate favorites page, dark mode, and localization. Do not implement them without a new request.
 
 ## Acceptance criteria
 | ID | Observable behavior |
@@ -70,6 +70,8 @@ Ordering, carts, payments, reservations, table-specific QR codes, scan analytics
 | FAV-2 | Favorites are restored after reload from `emenu:favorites:v2:<slug>`, one list per shop, so pruning one shop's stale IDs never touches another shop's picks; malformed data and storage failures do not crash the app, failures keep the current session's picks with a helpful message, and unavailable item IDs are discarded. |
 | SEARCH-1 | An anonymous customer finds items by partial name or description. Matching is a case-insensitive literal substring (not HTML or a regular expression) and ignores surrounding whitespace; items without a description still match by name. An empty or whitespace-only query shows every item in its original order. Typing does not send API requests. |
 | SEARCH-2 | The search input has a visible label and works by keyboard. The match count is announced; a query with no matches shows that query and a working Clear search action, distinct from the empty-menu, loading, and fetch-error states. Clearing restores every loaded item in order. No horizontal overflow on mobile. |
+| NEON-1 | The app runs on Neon: `db:migrate` creates Better Auth's and the app's schema on the direct connection and is a no-op when rerun; the seed is rerunnable. Sign-in, signup, sessions, shops, members, items, constraints, and the last-owner trigger work against Neon. A dropped database connection never crashes the API, and the app keeps working after the compute scales to zero. |
+| UPLOAD-1 | A member with `menu.write` uploads a photo from the item form; it is stored in the public `menu` bucket under a new key, the item saves its public URL, and anyone can load it straight from Neon. Wrong types (incl. SVG), non-image bytes, files over 5 MB, non-members, and anonymous callers are refused; anonymous writes to the bucket are refused. |
 | UI-1 | Forms and controls work by keyboard, have accessible names, and show pending, success, and error feedback. |
 
 ## Decisions needed at implementation time

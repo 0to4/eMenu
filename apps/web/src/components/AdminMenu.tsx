@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { AlertCircle, CheckCircle2, ImageOff, LoaderCircle, Pencil, Plus, Trash2, WifiOff } from 'lucide-react'
+import { AlertCircle, CheckCircle2, ImageOff, ImageUp, LoaderCircle, Pencil, Plus, Trash2, WifiOff } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
@@ -100,6 +100,45 @@ function Thumbnail({ url }: { url: string | null }) {
   return <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-card-inset sm:size-24">
     {url && !failed ? <img src={url} alt="" loading="lazy" className="size-full object-cover" onError={() => setFailed(true)} />
       : <span className="flex flex-col items-center gap-1 text-muted-foreground"><ImageOff className="size-5" aria-hidden="true" /><span className="text-xs">No image</span></span>}
+  </div>
+}
+
+const uploadTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+
+/** Uploads a photo through the API into the public Neon bucket `menu` and hands back its public URL. */
+function PhotoUpload({ shopId, disabled, imageUrl, onUploaded }: { shopId: string; disabled: boolean; imageUrl: string; onUploaded: (url: string) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [state, setState] = useState<{ status: 'idle' } | { status: 'uploading'; name: string } | { status: 'error'; message: string } | { status: 'done'; name: string }>({ status: 'idle' })
+  async function upload(file: File) {
+    if (!uploadTypes.includes(file.type)) { setState({ status: 'error', message: 'Choose a JPEG, PNG, WebP, GIF, or AVIF image.' }); return }
+    if (file.size > MAX_UPLOAD_BYTES) { setState({ status: 'error', message: 'This photo is larger than 5 MB. Choose a smaller one.' }); return }
+    setState({ status: 'uploading', name: file.name })
+    try {
+      const response = await fetch(`/api/manager/shops/${encodeURIComponent(shopId)}/images`, {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': file.type }, body: file,
+      })
+      const body = await response.json().catch(() => null)
+      if (!response.ok) { setState({ status: 'error', message: body?.error?.message ?? 'Upload failed. Please try again.' }); return }
+      onUploaded(body.url as string)
+      setState({ status: 'done', name: file.name })
+    } catch { setState({ status: 'error', message: 'Could not reach the server. Check your connection and try again.' }) }
+    finally { if (input.current) input.current.value = '' }
+  }
+  const uploading = state.status === 'uploading'
+  return <div className="flex flex-col gap-2">
+    <div className="flex items-center gap-3">
+      {imageUrl && <img src={imageUrl} alt="" className="size-16 shrink-0 rounded-lg bg-card-inset object-cover" />}
+      <input ref={input} id="item-photo" type="file" accept={uploadTypes.join(',')} className="sr-only" disabled={disabled || uploading}
+        aria-describedby="item-photo-status" onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file) }} />
+      <Button type="button" variant="outline" className="min-h-11" disabled={disabled || uploading} aria-busy={uploading} onClick={() => input.current?.click()}>
+        {uploading ? <LoaderCircle data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> : <ImageUp data-icon="inline-start" />}
+        {uploading ? 'Uploading…' : imageUrl ? 'Replace photo' : 'Upload photo'}
+      </Button>
+    </div>
+    <p id="item-photo-status" role="status" className={state.status === 'error' ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>
+      {state.status === 'uploading' ? `Uploading ${state.name}…` : state.status === 'done' ? `Uploaded ${state.name}. Save the item to keep it.` : state.status === 'error' ? state.message : ''}
+    </p>
   </div>
 }
 
@@ -220,9 +259,10 @@ function ItemEditor({ shopId, item, online, session, onSaved, onClose, restoreFo
             <FieldDescription id="item-priceMinor-hint">Whole kyat only, from 0 to 2,147,483,647. For example: 1200.</FieldDescription>{feedback('priceMinor')}
           </Field>
           <Field data-invalid={!!errors.imageUrl}>
-            <FieldLabel htmlFor="item-imageUrl">Image URL (optional)</FieldLabel>
-            <Input {...control('imageUrl')} autoComplete="off" autoCapitalize="none" spellCheck={false} className="min-h-11" />
-            <FieldDescription id="item-imageUrl-hint">A local path such as /api/images/images.jpeg or an absolute HTTPS URL. Leave blank to remove the image.</FieldDescription>{feedback('imageUrl')}
+            <FieldLabel htmlFor="item-imageUrl">Photo (optional)</FieldLabel>
+            <PhotoUpload shopId={shopId} disabled={pending} imageUrl={draft.imageUrl.trim()} onUploaded={url => { change('imageUrl', url); check('imageUrl', url) }} />
+            <Input {...control('imageUrl')} autoComplete="off" autoCapitalize="none" spellCheck={false} className="min-h-11" aria-label="Image URL" />
+            <FieldDescription id="item-imageUrl-hint">Upload a photo (JPEG, PNG, WebP, GIF or AVIF, up to 5 MB), or paste an HTTPS image URL. Leave blank to remove the image.</FieldDescription>{feedback('imageUrl')}
           </Field>
           <FieldSet>
             <FieldLegend variant="label">Dietary information (optional)</FieldLegend>

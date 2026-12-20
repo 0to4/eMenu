@@ -1,5 +1,5 @@
 import { Hono, type Context } from 'hono'
-import { database } from './database.js'
+import { isLastOwnerError, isUniqueViolation, many, one } from './database.js'
 import { limitWriteBody, requireJson, requireManager, requireShopPermission, requireUuidParam, type ShopEnv } from './middleware.js'
 import { can, isShopRole } from './permissions.js'
 
@@ -7,20 +7,20 @@ import { can, isShopRole } from './permissions.js'
 export const memberRoutes = new Hono<ShopEnv>()
 memberRoutes.use('*', requireManager, requireUuidParam('shopId', 'shop'))
 
-const memberSelect = `SELECT user.id AS userId, user.username, user.name, shop_member.role, shop_member.created_at AS createdAt
-  FROM shop_member JOIN user ON user.id = shop_member.user_id`
-const order = `ORDER BY CASE shop_member.role WHEN 'OWNER' THEN 0 ELSE 1 END, user.username`
+// "user" is a reserved word in Postgres; Better Auth's table must be quoted.
+const memberSelect = `SELECT u.id AS "userId", u.username, u.name, shop_member.role, shop_member.created_at AS "createdAt"
+  FROM shop_member JOIN "user" u ON u.id = shop_member.user_id`
+const order = `ORDER BY CASE shop_member.role WHEN 'OWNER' THEN 0 ELSE 1 END, u.username`
 
 const lastOwner = (c: Context) => c.json({
   error: { code: 'LAST_OWNER', message: 'A shop must keep at least one owner. Make someone else an owner first.' },
 }, 409)
 const memberNotFound = (c: Context) => c.json({ error: { code: 'NOT_FOUND', message: 'This person is not a member of the shop.' } }, 404)
-const isLastOwnerError = (error: unknown) => error instanceof Error && /at least one OWNER/.test(error.message)
 // Better Auth user IDs are random URL-safe strings, not UUIDs.
 const validUserId = (value: string | undefined) => /^[A-Za-z0-9_-]{1,64}$/.test(value ?? '')
 
-memberRoutes.get('/', requireShopPermission('shop.view'), (c) => {
-  const members = database.prepare(`${memberSelect} WHERE shop_member.shop_id = ? ${order}`).all(c.get('membership').shopId)
+memberRoutes.get('/', requireShopPermission('shop.view'), async (c) => {
+  const members = await many(`${memberSelect} WHERE shop_member.shop_id = $1 ${order}`, [c.get('membership').shopId])
   return c.json({ members })
 })
 
@@ -38,21 +38,21 @@ memberRoutes.post('/', requireShopPermission('members.manage'), requireJson, lim
   if (Object.keys(fields).length > 0) {
     return c.json({ error: { code: 'VALIDATION_ERROR', message: 'Check the supplied fields.', fields } }, 400)
   }
-  const user = database.prepare('SELECT id FROM user WHERE username = ?').get(username) as { id: string } | undefined
+  const user = await one<{ id: string }>('SELECT id FROM "user" WHERE username = $1', [username])
   if (!user) {
     return c.json({ error: { code: 'USER_NOT_FOUND', message: 'No account has that username.', fields: { username: 'No account has that username. They need to sign up first.' } } }, 404)
   }
   const { shopId } = c.get('membership')
   try {
-    database.prepare('INSERT INTO shop_member (shop_id, user_id, role, created_at) VALUES (?, ?, ?, ?)')
-      .run(shopId, user.id, source.role as string, new Date().toISOString())
+    await one('INSERT INTO shop_member (shop_id, user_id, role, created_at) VALUES ($1, $2, $3, $4)',
+      [shopId, user.id, source.role as string, new Date().toISOString()])
   } catch (error) {
-    if (error instanceof Error && /UNIQUE constraint failed: shop_member/.test(error.message)) {
+    if (isUniqueViolation(error, 'shop_member_pkey')) {
       return c.json({ error: { code: 'ALREADY_MEMBER', message: 'This person is already a member.', fields: { username: 'Already a member of this shop.' } } }, 409)
     }
     throw error
   }
-  const member = database.prepare(`${memberSelect} WHERE shop_member.shop_id = ? AND shop_member.user_id = ?`).get(shopId, user.id)
+  const member = await one(`${memberSelect} WHERE shop_member.shop_id = $1 AND shop_member.user_id = $2`, [shopId, user.id])
   return c.json({ member }, 201)
 })
 
@@ -72,18 +72,18 @@ memberRoutes.patch('/:userId', requireShopPermission('members.manage'), requireJ
   }
   const { shopId } = c.get('membership')
   try {
-    const changed = database.prepare('UPDATE shop_member SET role = ? WHERE shop_id = ? AND user_id = ?').run(source.role as string, shopId, userId)
-    if (Number(changed.changes) === 0) return memberNotFound(c)
+    const changed = await one('UPDATE shop_member SET role = $1 WHERE shop_id = $2 AND user_id = $3 RETURNING user_id', [source.role as string, shopId, userId])
+    if (!changed) return memberNotFound(c)
   } catch (error) {
     if (isLastOwnerError(error)) return lastOwner(c)
     throw error
   }
-  const member = database.prepare(`${memberSelect} WHERE shop_member.shop_id = ? AND shop_member.user_id = ?`).get(shopId, userId)
+  const member = await one(`${memberSelect} WHERE shop_member.shop_id = $1 AND shop_member.user_id = $2`, [shopId, userId])
   return c.json({ member })
 })
 
 // OWNERs may remove anyone; any member may remove themselves (leave). The last OWNER can do neither.
-memberRoutes.delete('/:userId', requireShopPermission('shop.view'), (c) => {
+memberRoutes.delete('/:userId', requireShopPermission('shop.view'), async (c) => {
   const userId = c.req.param('userId')
   if (!validUserId(userId)) return memberNotFound(c)
   const membership = c.get('membership')
@@ -92,8 +92,8 @@ memberRoutes.delete('/:userId', requireShopPermission('shop.view'), (c) => {
     return c.json({ error: { code: 'FORBIDDEN', message: 'Your role in this shop does not allow this.' } }, 403)
   }
   try {
-    const removed = database.prepare('DELETE FROM shop_member WHERE shop_id = ? AND user_id = ?').run(membership.shopId, userId)
-    if (Number(removed.changes) === 0) return memberNotFound(c)
+    const removed = await one('DELETE FROM shop_member WHERE shop_id = $1 AND user_id = $2 RETURNING user_id', [membership.shopId, userId])
+    if (!removed) return memberNotFound(c)
   } catch (error) {
     if (isLastOwnerError(error)) return lastOwner(c)
     throw error

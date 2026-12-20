@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Hono, type Context } from 'hono'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import { auth, createAuth } from './auth.js'
-import { database } from './database.js'
+import { one } from './database.js'
 import { limitWriteBody, requireJson } from './middleware.js'
 
 /**
@@ -65,9 +65,13 @@ const usernameTaken = (c: Context) => c.json({
   error: { code: 'USERNAME_TAKEN', message: 'That username is taken.', fields: { username: 'That username is taken. Try another.' } },
 }, 409)
 
-signupRoutes.onError((_error, c) => c.json({
+signupRoutes.onError((error, c) => {
+  // Log the real cause server-side; the client only sees a generic message.
+  console.error(`[api] ${c.req.method} ${c.req.path} failed:`, error)
+  return c.json({
   error: { code: 'INTERNAL_ERROR', message: 'Something went wrong. Please try again.' },
-}, 500))
+}, 500)
+})
 
 signupRoutes.post('/signup', async (c, next) => {
   c.header('Cache-Control', 'no-store')
@@ -93,7 +97,7 @@ signupRoutes.post('/signup', async (c, next) => {
   }
   const { name, username, password } = result.value
   // Better Auth stores usernames lowercased.
-  if (database.prepare('SELECT 1 FROM user WHERE username = ?').get(username.toLowerCase())) return usernameTaken(c)
+  if (await one('SELECT 1 FROM "user" WHERE username = $1', [username.toLowerCase()])) return usernameTaken(c)
 
   try {
     await signupAuth.api.signUpEmail({
@@ -111,6 +115,6 @@ signupRoutes.post('/signup', async (c, next) => {
   // Sign in through the HTTP instance so the session cookie is the normal one.
   const { headers } = await auth.api.signInUsername({ body: { username, password }, headers: c.req.raw.headers, returnHeaders: true })
   for (const cookie of headers.getSetCookie()) c.header('Set-Cookie', cookie, { append: true })
-  const user = database.prepare('SELECT id, username, name FROM user WHERE username = ?').get(username.toLowerCase())
+  const user = await one('SELECT id, username, name FROM "user" WHERE username = $1', [username.toLowerCase()])
   return c.json({ user }, 201)
 })

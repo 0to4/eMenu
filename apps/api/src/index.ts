@@ -5,6 +5,7 @@ import { menuRoutes } from './menu.js'
 import { imageRoutes } from './images.js'
 import { shopRoutes } from './shops.js'
 import { signupRoutes } from './signup.js'
+import { mediaRoutes } from './media.js'
 
 const port = Number(process.env.PORT ?? 3000)
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -33,6 +34,7 @@ app.route('/api', signupRoutes)
 app.route('/api', shopRoutes)
 app.route('/api', menuRoutes)
 app.route('/api', imageRoutes)
+app.route('/api', mediaRoutes)
 app.notFound((c) => c.json({ error: { code: 'NOT_FOUND', message: 'Endpoint not found.' } }, 404))
 
 const server = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, (info) => {
