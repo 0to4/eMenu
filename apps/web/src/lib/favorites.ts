@@ -1,11 +1,13 @@
-export const FAVORITES_STORAGE_KEY = 'emenu:favorites:v1'
+// One list per shop: pruning stale IDs against one shop's menu must not erase another shop's picks.
+// The pre-shop key `emenu:favorites:v1` is no longer read.
+export const favoritesStorageKey = (shopSlug: string) => `emenu:favorites:v2:${shopSlug}`
 
 type StoredFavorites = { ids: string[]; unavailable: boolean }
 
-export function readFavorites(): StoredFavorites {
+export function readFavorites(key: string): StoredFavorites {
   let raw: string | null
   try {
-    raw = globalThis.localStorage.getItem(FAVORITES_STORAGE_KEY)
+    raw = globalThis.localStorage.getItem(key)
   } catch {
     return { ids: [], unavailable: true }
   }
@@ -22,9 +24,9 @@ export function readFavorites(): StoredFavorites {
   }
 }
 
-export function writeFavorites(ids: Iterable<string>): boolean {
+export function writeFavorites(key: string, ids: Iterable<string>): boolean {
   try {
-    globalThis.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify([...ids]))
+    globalThis.localStorage.setItem(key, JSON.stringify([...ids]))
     return true
   } catch {
     return false

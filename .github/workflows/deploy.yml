@@ -1,0 +1,64 @@
+# Production deploy: runs only for pushes to main (dev and feature branches are not deployed).
+# typecheck → build → migrate Neon → vercel build → vercel deploy --prebuilt --prod.
+#
+# Repository secrets (Settings → Secrets and variables → Actions):
+#   VERCEL_TOKEN           a Vercel access token (vercel.com/account/tokens)
+#   VERCEL_ORG_ID          "orgId" from .vercel/project.json after `vercel link`
+#   VERCEL_PROJECT_ID      "projectId" from .vercel/project.json
+#   DATABASE_URL           Neon production branch, pooled   (from .env.local)
+#   DATABASE_URL_UNPOOLED  Neon production branch, direct   (from .env.local; used by db:migrate)
+# Runtime env vars (DATABASE_URL, AWS_*, BETTER_AUTH_*) live in the Vercel project, not here.
+name: Deploy production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4   # version from "packageManager" in package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm typecheck
+
+      - run: pnpm build
+
+      - name: Migrate Neon (production branch)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
+        run: |
+          # migrate imports the auth config to read its schema; it signs nothing, so a throwaway secret is enough
+          export BETTER_AUTH_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('base64url'))")"
+          pnpm --filter @emenu/api db:migrate
+
+      - run: npm i -g vercel@latest
+
+      - run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+
+      - run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Deploy
+        run: |
+          url="$(vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }})"
+          echo "Deployed: $url" >> "$GITHUB_STEP_SUMMARY"
+          curl -fsS --retry 3 https://emenu-orpin.vercel.app/api/health

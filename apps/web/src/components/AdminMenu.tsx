@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { AlertCircle, CheckCircle2, ImageOff, LoaderCircle, Pencil, Plus, Trash2, WifiOff } from 'lucide-react'
+import { AlertCircle, CheckCircle2, ImageOff, ImageUp, LoaderCircle, Pencil, Plus, Trash2, WifiOff } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
@@ -27,6 +27,7 @@ type Draft = { name: string; description: string; priceMinor: string; imageUrl: 
 type FieldName = keyof Draft
 type FieldErrors = Partial<Record<FieldName, string>>
 type SessionProps = { sessionExpired: boolean; onSessionExpired: () => void; checkSession: () => void }
+const itemsUrl = (shopId: string) => `/api/manager/shops/${encodeURIComponent(shopId)}/menu-items`
 const fields: FieldName[] = ['name', 'description', 'priceMinor', 'imageUrl']
 const price = new Intl.NumberFormat('en-MM', {
   style: 'currency', currency: 'MMK', currencyDisplay: 'code',
@@ -96,13 +97,53 @@ function SessionNotice({ checkSession }: Pick<SessionProps, 'checkSession'>) {
 
 function Thumbnail({ url }: { url: string | null }) {
   const [failed, setFailed] = useState(false)
-  return <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted sm:size-24">
+  return <div className="flex size-20 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-card-inset sm:size-24">
     {url && !failed ? <img src={url} alt="" loading="lazy" className="size-full object-cover" onError={() => setFailed(true)} />
       : <span className="flex flex-col items-center gap-1 text-muted-foreground"><ImageOff className="size-5" aria-hidden="true" /><span className="text-xs">No image</span></span>}
   </div>
 }
 
-function ItemEditor({ item, online, session, onSaved, onClose, restoreFocus }: {
+const uploadTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024
+
+/** Uploads a photo through the API into the public Neon bucket `menu` and hands back its public URL. */
+function PhotoUpload({ shopId, disabled, imageUrl, onUploaded }: { shopId: string; disabled: boolean; imageUrl: string; onUploaded: (url: string) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  const [state, setState] = useState<{ status: 'idle' } | { status: 'uploading'; name: string } | { status: 'error'; message: string } | { status: 'done'; name: string }>({ status: 'idle' })
+  async function upload(file: File) {
+    if (!uploadTypes.includes(file.type)) { setState({ status: 'error', message: 'Choose a JPEG, PNG, WebP, GIF, or AVIF image.' }); return }
+    if (file.size > MAX_UPLOAD_BYTES) { setState({ status: 'error', message: 'This photo is larger than 4 MB. Choose a smaller one.' }); return }
+    setState({ status: 'uploading', name: file.name })
+    try {
+      const response = await fetch(`/api/manager/shops/${encodeURIComponent(shopId)}/images`, {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': file.type }, body: file,
+      })
+      const body = await response.json().catch(() => null)
+      if (!response.ok) { setState({ status: 'error', message: body?.error?.message ?? 'Upload failed. Please try again.' }); return }
+      onUploaded(body.url as string)
+      setState({ status: 'done', name: file.name })
+    } catch { setState({ status: 'error', message: 'Could not reach the server. Check your connection and try again.' }) }
+    finally { if (input.current) input.current.value = '' }
+  }
+  const uploading = state.status === 'uploading'
+  return <div className="flex flex-col gap-2">
+    <div className="flex items-center gap-3">
+      {imageUrl && <img src={imageUrl} alt="" className="size-16 shrink-0 rounded-lg bg-card-inset object-cover" />}
+      <input ref={input} id="item-photo" type="file" accept={uploadTypes.join(',')} className="sr-only" disabled={disabled || uploading}
+        aria-describedby="item-photo-status" onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file) }} />
+      <Button type="button" variant="outline" className="min-h-11" disabled={disabled || uploading} aria-busy={uploading} onClick={() => input.current?.click()}>
+        {uploading ? <LoaderCircle data-icon="inline-start" className="animate-spin motion-reduce:animate-none" /> : <ImageUp data-icon="inline-start" />}
+        {uploading ? 'Uploading…' : imageUrl ? 'Replace photo' : 'Upload photo'}
+      </Button>
+    </div>
+    <p id="item-photo-status" role="status" className={state.status === 'error' ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>
+      {state.status === 'uploading' ? `Uploading ${state.name}…` : state.status === 'done' ? `Uploaded ${state.name}. Save the item to keep it.` : state.status === 'error' ? state.message : ''}
+    </p>
+  </div>
+}
+
+function ItemEditor({ shopId, item, online, session, onSaved, onClose, restoreFocus }: {
+  shopId: string
   item: MenuItem | null
   online: boolean
   session: SessionProps
@@ -161,7 +202,7 @@ function ItemEditor({ item, online, session, onSaved, onClose, restoreFocus }: {
     setPending(true)
     setError(null)
     try {
-      const response = await requireSuccess(await fetch(item ? `/api/menu-items/${encodeURIComponent(item.id)}` : '/api/menu-items', {
+      const response = await requireSuccess(await fetch(item ? `${itemsUrl(shopId)}/${encodeURIComponent(item.id)}` : itemsUrl(shopId), {
         method: item ? 'PATCH' : 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: draft.name.trim(), description: draft.description.trim() || null, priceMinor: Number(draft.priceMinor.trim()), imageUrl: draft.imageUrl.trim() || null, ...diet }),
       }))
@@ -218,9 +259,10 @@ function ItemEditor({ item, online, session, onSaved, onClose, restoreFocus }: {
             <FieldDescription id="item-priceMinor-hint">Whole kyat only, from 0 to 2,147,483,647. For example: 1200.</FieldDescription>{feedback('priceMinor')}
           </Field>
           <Field data-invalid={!!errors.imageUrl}>
-            <FieldLabel htmlFor="item-imageUrl">Image URL (optional)</FieldLabel>
-            <Input {...control('imageUrl')} autoComplete="off" autoCapitalize="none" spellCheck={false} className="min-h-11" />
-            <FieldDescription id="item-imageUrl-hint">A local path such as /api/images/images.jpeg or an absolute HTTPS URL. Leave blank to remove the image.</FieldDescription>{feedback('imageUrl')}
+            <FieldLabel htmlFor="item-imageUrl">Photo (optional)</FieldLabel>
+            <PhotoUpload shopId={shopId} disabled={pending} imageUrl={draft.imageUrl.trim()} onUploaded={url => { change('imageUrl', url); check('imageUrl', url) }} />
+            <Input {...control('imageUrl')} autoComplete="off" autoCapitalize="none" spellCheck={false} className="min-h-11" aria-label="Image URL" />
+            <FieldDescription id="item-imageUrl-hint">Upload a photo (JPEG, PNG, WebP, GIF or AVIF, up to 4 MB), or paste an HTTPS image URL. Leave blank to remove the image.</FieldDescription>{feedback('imageUrl')}
           </Field>
           <FieldSet>
             <FieldLegend variant="label">Dietary information (optional)</FieldLegend>
@@ -271,8 +313,8 @@ function ItemEditor({ item, online, session, onSaved, onClose, restoreFocus }: {
   </Dialog>
 }
 
-function DeleteItem({ item, online, session, onDeleted, onClose, restoreFocus }: {
-  item: MenuItem; online: boolean; session: SessionProps; onDeleted: () => void; onClose: () => void; restoreFocus: () => void
+function DeleteItem({ shopId, item, online, session, onDeleted, onClose, restoreFocus }: {
+  shopId: string; item: MenuItem; online: boolean; session: SessionProps; onDeleted: () => void; onClose: () => void; restoreFocus: () => void
 }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -285,7 +327,7 @@ function DeleteItem({ item, online, session, onDeleted, onClose, restoreFocus }:
     setPending(true)
     setError(null)
     try {
-      const response = await requireSuccess(await fetch(`/api/menu-items/${encodeURIComponent(item.id)}`, { method: 'DELETE', credentials: 'same-origin' }))
+      const response = await requireSuccess(await fetch(`${itemsUrl(shopId)}/${encodeURIComponent(item.id)}`, { method: 'DELETE', credentials: 'same-origin' }))
       if (response.status !== 204) throw new Error('Deletion was not confirmed')
       onDeleted()
     } catch (failure) {
@@ -311,7 +353,7 @@ function DeleteItem({ item, online, session, onDeleted, onClose, restoreFocus }:
   </AlertDialog>
 }
 
-export function AdminMenu(session: SessionProps) {
+export function AdminMenu({ shopId, ...session }: SessionProps & { shopId: string }) {
   const [items, setItems] = useState<MenuItem[] | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -330,14 +372,14 @@ export function AdminMenu(session: SessionProps) {
   useEffect(() => {
     const controller = new AbortController()
     setLoadError(false)
-    void fetch('/api/menu-items', { signal: controller.signal, cache: 'no-store' })
+    void fetch(itemsUrl(shopId), { credentials: 'same-origin', signal: controller.signal, cache: 'no-store' })
       .then(requireSuccess)
       .then(async response => {
         const data: { items: MenuItem[] } = await response.json()
         if (!controller.signal.aborted) setItems(data.items)
       }).catch(() => { if (!controller.signal.aborted) setLoadError(true) })
     return () => controller.abort()
-  }, [attempt])
+  }, [shopId, attempt])
   function restoreFocus() {
     if (actionTrigger.current?.isConnected) actionTrigger.current.focus()
     else addButton.current?.focus()
@@ -345,7 +387,7 @@ export function AdminMenu(session: SessionProps) {
   function add(trigger: HTMLElement) { actionTrigger.current = trigger; setEditor({ item: null }); setNotice(null) }
   return <section className="flex min-w-0 flex-col gap-5" aria-labelledby="manager-items-heading">
     <div className="flex flex-wrap items-center justify-between gap-4">
-      <div className="flex flex-col gap-1"><h2 id="manager-items-heading" className="text-2xl font-semibold tracking-tight">Menu items{items !== null ? ` (${items.length})` : ''}</h2><p className="text-sm text-muted-foreground">Manage the food and drinks on your public menu.</p></div>
+      <div className="flex flex-col gap-1"><h2 id="manager-items-heading" className="text-2xl font-semibold tracking-tight">Menu items{items !== null ? ` (${items.length})` : ''}</h2><p className="text-sm text-muted-foreground">Manage the food and drinks on this shop’s public menu.</p></div>
       {items !== null && <Button ref={addButton} className="min-h-11" onClick={event => add(event.currentTarget)}><Plus data-icon="inline-start" />Add item</Button>}
     </div>
     {!online && <Alert><WifiOff /><AlertTitle>You are offline</AlertTitle><AlertDescription>Menu changes cannot be sent. Any open draft stays in this tab. Reconnect and retry explicitly.</AlertDescription></Alert>}
@@ -353,15 +395,15 @@ export function AdminMenu(session: SessionProps) {
     {notice && <Alert role="status"><CheckCircle2 /><AlertTitle className="break-words">{notice}</AlertTitle></Alert>}
     {loadError ? <div className="flex flex-col items-start gap-3"><Alert variant="destructive"><AlertCircle /><AlertTitle>Could not load menu items</AlertTitle><AlertDescription>Check your connection, then try again.</AlertDescription></Alert><Button variant="outline" className="min-h-11" onClick={() => setAttempt(current => current + 1)}>Try again</Button></div>
       : items === null ? <div aria-busy="true" aria-label="Loading menu items"><p className="sr-only" role="status">Loading menu items…</p><div className="flex flex-col gap-3" aria-hidden="true">{[0, 1, 2].map(key => <Skeleton key={key} className="h-32 motion-reduce:animate-none" />)}</div></div>
-      : items.length === 0 ? <Empty className="border"><EmptyHeader><EmptyTitle>No menu items yet</EmptyTitle><EmptyDescription>Add your first item to make it visible on the public menu.</EmptyDescription></EmptyHeader><EmptyContent><Button className="min-h-11" onClick={event => add(event.currentTarget)}><Plus data-icon="inline-start" />Add item</Button></EmptyContent></Empty>
-      : <ul className="divide-y rounded-xl border">{items.map(item => <li key={item.id} className="flex min-w-0 flex-col gap-4 p-4 sm:flex-row sm:items-start sm:p-5">
+      : items.length === 0 ? <Empty className="bg-card"><EmptyHeader><EmptyTitle>No menu items yet</EmptyTitle><EmptyDescription>Add your first item to make it visible on the public menu.</EmptyDescription></EmptyHeader><EmptyContent><Button className="min-h-11" onClick={event => add(event.currentTarget)}><Plus data-icon="inline-start" />Add item</Button></EmptyContent></Empty>
+      : <ul className="flex flex-col gap-2">{items.map(item => <li key={item.id} className="flex min-w-0 flex-col gap-4 rounded-2xl bg-card p-4 sm:flex-row sm:items-start sm:p-5">
         <div className="flex min-w-0 flex-1 items-start gap-4">
           <Thumbnail key={item.imageUrl} url={item.imageUrl} />
           <div className="flex min-w-0 flex-1 flex-col gap-1"><h3 className="break-words font-semibold">{item.name}</h3><p className="font-medium text-secondary-foreground">{price.format(item.priceMinor)}</p><DietaryBadges item={item} />{item.description && <p className="whitespace-pre-line break-words text-sm leading-relaxed text-muted-foreground">{item.description}</p>}</div>
         </div>
         <div className="flex shrink-0 gap-2 sm:ml-auto"><Button variant="outline" className="min-h-11 flex-1 sm:flex-none" aria-label={`Edit ${item.name}`} onClick={event => { actionTrigger.current = event.currentTarget; setEditor({ item }); setNotice(null) }}><Pencil data-icon="inline-start" />Edit</Button><Button variant="outline" className="min-h-11 flex-1 sm:flex-none" aria-label={`Delete ${item.name}`} onClick={event => { actionTrigger.current = event.currentTarget; setDeleting(item); setNotice(null) }}><Trash2 data-icon="inline-start" />Delete</Button></div>
       </li>)}</ul>}
-    {editor && <ItemEditor item={editor.item} online={online} session={session} restoreFocus={restoreFocus} onClose={() => setEditor(null)} onSaved={saved => {
+    {editor && <ItemEditor shopId={shopId} item={editor.item} online={online} session={session} restoreFocus={restoreFocus} onClose={() => setEditor(null)} onSaved={saved => {
       setItems(current => {
         if (!current) return [saved]
         if (current.some(item => item.id === saved.id)) return current.map(item => item.id === saved.id ? saved : item)
@@ -369,7 +411,7 @@ export function AdminMenu(session: SessionProps) {
       })
       setNotice(`Saved “${saved.name}”.`)
     }} />}
-    {deleting && <DeleteItem item={deleting} online={online} session={session} restoreFocus={restoreFocus} onClose={() => setDeleting(null)} onDeleted={() => {
+    {deleting && <DeleteItem shopId={shopId} item={deleting} online={online} session={session} restoreFocus={restoreFocus} onClose={() => setDeleting(null)} onDeleted={() => {
       setItems(current => current?.filter(item => item.id !== deleting.id) ?? null)
       setNotice(`Deleted “${deleting.name}”.`)
       setDeleting(null)

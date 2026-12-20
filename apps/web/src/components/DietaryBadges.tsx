@@ -12,7 +12,7 @@ export function DietaryBadges({ item, className }: { item: Dietary; className?: 
   const spice = item.spiceLevel >= 1 && item.spiceLevel <= 3 ? item.spiceLevel : 0
   if (!item.isHalal && !item.isVegetarian && !spice) return null
   return <ul className={cn('flex flex-wrap gap-1.5', className)} aria-label="Dietary information">
-    {item.isHalal && <li className={cn(badge, 'border-border bg-muted text-foreground')}>Halal</li>}
+    {item.isHalal && <li className={cn(badge, 'border-border bg-background text-foreground')}>Halal</li>}
     {/* Vegan implies vegetarian, so show the stronger label only. */}
     {item.isVegan
       ? <li className={cn(badge, 'border-primary/30 bg-accent text-primary')}><Sprout className="size-3.5" aria-hidden="true" />Vegan</li>
